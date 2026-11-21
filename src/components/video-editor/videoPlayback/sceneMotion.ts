@@ -146,6 +146,9 @@ export function resolveSceneZoomTarget({
 	return { scale, focus, progress: strength };
 }
 
+/** Share of a zoom region's depth applied on top of the vertical fill. */
+export const VERTICAL_REGION_ZOOM_SHARE = 0.5;
+
 /**
  * Follow framing: the screen fills the frame (base scale) and zoom regions
  * multiply on top, always at full progress so the base never eases out.
@@ -174,7 +177,11 @@ function resolveFramedSceneZoomTarget({
 	const regionStrength = region ? Math.min(1, Math.max(0, strength)) : 0;
 	const regionScale =
 		region && regionStrength > 0 ? (blendedScale ?? ZOOM_DEPTH_SCALES[region.depth]) : 1;
-	const scale = baseFraming.fillScale * (1 + (regionScale - 1) * regionStrength);
+	// The fill already magnifies the screen about 3x; a full region zoom on top
+	// (1.8x → 5.7x) turns text into a wall. In vertical, zooms add half their depth.
+	const scale =
+		baseFraming.fillScale *
+		(1 + (regionScale - 1) * regionStrength * VERTICAL_REGION_ZOOM_SHARE);
 	const halfSpan = getFramingVisibleHalfSpan(baseFraming, scale);
 	const hasTelemetry = Boolean(cursorTelemetry && cursorTelemetry.length > 0);
 

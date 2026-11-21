@@ -96,6 +96,11 @@ function formatTime(seconds: number) {
 	return `${mins}:${secs.toString().padStart(2, "0")}`;
 }
 
+function isPortraitAspect(aspect: AspectRatio) {
+	const [w, h] = aspect.split(":").map(Number);
+	return Number.isFinite(w) && Number.isFinite(h) && h > w;
+}
+
 export function EditorPreviewPanel(props: Props) {
 	const previewContainerRef = useRef<HTMLDivElement>(null);
 	const [isFullscreen, setIsFullscreen] = useState(false);
@@ -186,12 +191,38 @@ export function EditorPreviewPanel(props: Props) {
 					<span className="font-medium">{t("settings.crop.title")}</span>
 					{isCropped ? <span className="h-1.5 w-1.5 rounded-full bg-[#2563EB]" /> : null}
 				</Button>
-				<div className="h-4 w-px bg-foreground/20" />
-				<PlatformOverlayMenu
-					aspectRatio={aspectRatio}
-					preference={platformOverlay}
-					onChange={setPlatformOverlay}
-				/>
+				{isPortraitAspect(aspectRatio) && (
+					<>
+						<div className="h-4 w-px bg-foreground/20" />
+						<div
+							role="radiogroup"
+							aria-label="Encuadre vertical"
+							className="flex items-center rounded-md bg-foreground/5 p-0.5"
+						>
+							{(
+								[
+									["follow", "Seguir cursor"],
+									["fit", "Ajustar"],
+								] as const
+							).map(([mode, label]) => (
+								<button
+									key={mode}
+									type="button"
+									role="radio"
+									aria-checked={appearance.verticalFraming === mode}
+									onClick={() => appearance.setVerticalFraming(mode)}
+									className={`h-6 whitespace-nowrap rounded px-2 text-xs font-medium transition-colors ${
+										appearance.verticalFraming === mode
+											? "bg-foreground/15 text-foreground"
+											: "text-muted-foreground hover:text-foreground"
+									}`}
+								>
+									{label}
+								</button>
+							))}
+						</div>
+					</>
+				)}
 			</div>
 		),
 		[
@@ -200,8 +231,8 @@ export function EditorPreviewPanel(props: Props) {
 			handleOpenCropEditor,
 			isCropped,
 			t,
-			platformOverlay,
-			setPlatformOverlay,
+			appearance.verticalFraming,
+			appearance.setVerticalFraming,
 		],
 	);
 	const layerTools = useMemo(
@@ -277,9 +308,29 @@ export function EditorPreviewPanel(props: Props) {
 				>
 					<Scissors className="h-4 w-4" />
 				</Button>
+				<PlatformOverlayMenu
+					aspectRatio={aspectRatio}
+					preference={platformOverlay}
+					onChange={setPlatformOverlay}
+					onNeedsAspect={(aspect) => {
+						setAspectRatio(aspect);
+						// A wide recording reads in vertical only when it fills the frame.
+						if (aspect === "9:16") appearance.setVerticalFraming("follow");
+					}}
+				/>
 			</div>
 		),
-		[timeline.annotationRegions, timeline.audioRegions, timelineRef, t],
+		[
+			timeline.annotationRegions,
+			timeline.audioRegions,
+			timelineRef,
+			t,
+			aspectRatio,
+			platformOverlay,
+			setPlatformOverlay,
+			setAspectRatio,
+			appearance.setVerticalFraming,
+		],
 	);
 	const volumeControl = useMemo(
 		() => (

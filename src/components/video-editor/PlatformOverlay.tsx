@@ -7,7 +7,7 @@ import {
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { CaretDown, Check, DeviceMobile } from "@/components/ui/icons";
+import { Check, DeviceMobile } from "@/components/ui/icons";
 import {
 	DEFAULT_PLATFORM_OVERLAY,
 	normalizePlatformOverlayPreference,
@@ -52,94 +52,94 @@ export function overlaysForAspect(aspectRatio: AspectRatio): PlatformOverlay[] {
 	);
 }
 
+/**
+ * The tool-row button: pick an app and see its interface over the video. Picking a
+ * vertical app from a wide project switches to 9:16 (and YouTube to 16:9), so one
+ * click shows the result.
+ */
 export function PlatformOverlayMenu({
 	aspectRatio,
 	preference,
 	onChange,
+	onNeedsAspect,
 }: {
 	aspectRatio: AspectRatio;
 	preference: PlatformOverlayPreference;
 	onChange: (next: PlatformOverlayPreference) => void;
+	onNeedsAspect: (aspect: "9:16" | "16:9") => void;
 }) {
-	const available = overlaysForAspect(aspectRatio);
-	const active = available.find((overlay) => overlay.id === preference.platform);
+	const shown = overlaysForAspect(aspectRatio).find(
+		(overlay) => overlay.id === preference.platform,
+	);
 	const item =
 		"flex cursor-pointer items-center justify-between gap-3 text-muted-foreground hover:bg-foreground/10 hover:text-foreground";
+	const choose = (overlay: PlatformOverlay) => {
+		onChange({ ...preference, platform: overlay.id });
+		const needed = overlay.orientation === "portrait" ? "9:16" : "16:9";
+		if (aspectRatio !== needed) onNeedsAspect(needed);
+	};
+	const mark = (on: boolean) => (on ? <Check className="h-3 w-3 text-[#2563EB]" /> : null);
 	return (
 		<DropdownMenu>
 			<DropdownMenuTrigger asChild>
 				<Button
 					variant="ghost"
-					size="sm"
-					className="h-7 gap-1.5 px-2 text-xs"
-					title={`Interfaces al ${PLATFORM_OVERLAYS_VERSION}. Solo se ven acá; no se exportan.`}
+					size="icon"
+					className={`relative h-9 w-9 ${shown ? "text-accent" : ""}`}
+					title={`Vista de app: TikTok, Instagram, YouTube (interfaces al ${PLATFORM_OVERLAYS_VERSION}; no se exporta)`}
+					aria-label="Vista de app"
 				>
-					<DeviceMobile className="h-3.5 w-3.5" />
-					<span className="font-medium">{active ? active.label : "Vista de app"}</span>
-					{active ? <span className="h-1.5 w-1.5 rounded-full bg-[#2563EB]" /> : null}
-					<CaretDown className="h-3 w-3" />
+					<DeviceMobile className="h-4 w-4" weight={shown ? "fill" : "regular"} />
+					{shown ? (
+						<span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[#2563EB]" />
+					) : null}
 				</Button>
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align="center">
-				{available.length === 0 ? (
-					<DropdownMenuItem disabled className="max-w-60 text-xs text-muted-foreground">
-						Elegí 9:16 o 16:9 para ver cómo queda en TikTok, Instagram o YouTube.
+			<DropdownMenuContent align="start">
+				<DropdownMenuItem
+					className={item}
+					onClick={() => onChange({ ...preference, platform: null })}
+				>
+					<span>Sin vista de app</span>
+					{mark(!shown)}
+				</DropdownMenuItem>
+				{Object.values(PLATFORM_OVERLAYS).map((overlay) => (
+					<DropdownMenuItem
+						key={overlay.id}
+						className={item}
+						onClick={() => choose(overlay)}
+					>
+						<span>
+							{overlay.label}
+							<span className="ml-2 text-[11px] opacity-60">
+								{overlay.orientation === "portrait" ? "9:16" : "16:9"}
+							</span>
+						</span>
+						{mark(shown?.id === overlay.id)}
 					</DropdownMenuItem>
-				) : (
-					<>
-						<DropdownMenuItem
-							className={item}
-							onClick={() => onChange({ ...preference, platform: null })}
-						>
-							<span>Sin vista de app</span>
-							{!active ? <Check className="h-3 w-3 text-[#2563EB]" /> : null}
-						</DropdownMenuItem>
-						{available.map((overlay) => (
-							<DropdownMenuItem
-								key={overlay.id}
-								className={item}
-								onClick={() => onChange({ ...preference, platform: overlay.id })}
-							>
-								<span>{overlay.label}</span>
-								{active?.id === overlay.id ? (
-									<Check className="h-3 w-3 text-[#2563EB]" />
-								) : null}
-							</DropdownMenuItem>
-						))}
-						<DropdownMenuSeparator />
-						<DropdownMenuItem
-							className={item}
-							onClick={() => onChange({ ...preference, mode: "app" })}
-						>
-							<span>Mostrar la interfaz</span>
-							{preference.mode === "app" ? (
-								<Check className="h-3 w-3 text-[#2563EB]" />
-							) : null}
-						</DropdownMenuItem>
-						<DropdownMenuItem
-							className={item}
-							onClick={() => onChange({ ...preference, mode: "safe" })}
-						>
-							<span>Solo zonas seguras</span>
-							{preference.mode === "safe" ? (
-								<Check className="h-3 w-3 text-[#2563EB]" />
-							) : null}
-						</DropdownMenuItem>
-						{aspectRatio === "9:16" && (
-							<DropdownMenuItem
-								className={item}
-								onClick={() =>
-									onChange({ ...preference, showNavBar: !preference.showNavBar })
-								}
-							>
-								<span>Barra de navegación del celular</span>
-								{preference.showNavBar ? (
-									<Check className="h-3 w-3 text-[#2563EB]" />
-								) : null}
-							</DropdownMenuItem>
-						)}
-					</>
-				)}
+				))}
+				<DropdownMenuSeparator />
+				<DropdownMenuItem
+					className={item}
+					onClick={() => onChange({ ...preference, mode: "app" })}
+				>
+					<span>Mostrar likes, comentarios y botones</span>
+					{mark(preference.mode === "app")}
+				</DropdownMenuItem>
+				<DropdownMenuItem
+					className={item}
+					onClick={() => onChange({ ...preference, mode: "safe" })}
+				>
+					<span>Solo zonas seguras</span>
+					{mark(preference.mode === "safe")}
+				</DropdownMenuItem>
+				<DropdownMenuItem
+					className={item}
+					onClick={() => onChange({ ...preference, showNavBar: !preference.showNavBar })}
+				>
+					<span>Barra de navegación del celular</span>
+					{mark(preference.showNavBar)}
+				</DropdownMenuItem>
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);

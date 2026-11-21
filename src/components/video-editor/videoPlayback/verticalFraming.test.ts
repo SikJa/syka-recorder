@@ -3,7 +3,7 @@ import { normalizeProjectEditor } from "../projectPersistence";
 import { type CursorTelemetryPoint, ZOOM_DEPTH_SCALES, type ZoomRegion } from "../types";
 import { createCursorFollowCameraState } from "./cursorFollowCamera";
 import { computePaddedLayout } from "./layoutUtils";
-import { resolveSceneZoomTarget } from "./sceneMotion";
+import { resolveSceneZoomTarget, VERTICAL_REGION_ZOOM_SHARE } from "./sceneMotion";
 import {
 	getFramingVisibleHalfSpan,
 	getZoomScaleRelativeToFraming,
@@ -183,7 +183,7 @@ describe("resolveSceneZoomTarget with follow framing", () => {
 		expect(resolve(200).focus.cx).toBeCloseTo(0.75);
 	});
 
-	it("multiplies zoom regions on top of the base fill", () => {
+	it("adds half of each zoom region's depth on top of the base fill", () => {
 		const framing = followFraming();
 		const region: ZoomRegion = {
 			id: "z",
@@ -201,7 +201,9 @@ describe("resolveSceneZoomTarget with follow framing", () => {
 			baseFraming: framing,
 		});
 		expect(target.progress).toBe(1);
-		expect(target.scale).toBeCloseTo(framing.fillScale * ZOOM_DEPTH_SCALES[2]);
+		expect(target.scale).toBeCloseTo(
+			framing.fillScale * (1 + (ZOOM_DEPTH_SCALES[2] - 1) * VERTICAL_REGION_ZOOM_SHARE),
+		);
 		// Auto regions keep following the cursor.
 		expect(target.focus.cx).toBeCloseTo(0.6);
 		expect(target.focus.cy).toBeCloseTo(0.4);
@@ -232,7 +234,9 @@ describe("resolveSceneZoomTarget with follow framing", () => {
 		expect(before.focus.cx).toBeCloseTo(0.75);
 
 		const full = at(3000);
-		expect(full.scale).toBeCloseTo(framing.fillScale * ZOOM_DEPTH_SCALES[3]);
+		expect(full.scale).toBeCloseTo(
+			framing.fillScale * (1 + (ZOOM_DEPTH_SCALES[3] - 1) * VERTICAL_REGION_ZOOM_SHARE),
+		);
 		expect(full.focus.cx).toBeCloseTo(0.25);
 
 		const easing = at(1300);
