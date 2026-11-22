@@ -48,6 +48,7 @@ import {
 	preloadCursorAssets,
 } from "@/components/video-editor/videoPlayback/cursorRenderer";
 import {
+	BASE_PREVIEW_WIDTH,
 	computePaddedLayout,
 	scalePreviewBorderRadius,
 } from "@/components/video-editor/videoPlayback/layoutUtils";
@@ -596,6 +597,8 @@ export class FrameRenderer {
 		await this.setupBackground();
 		await this.setupWebcamSource();
 
+		// The recording's place in the frame decides where layers go and how big their text is.
+		if (!this.layoutCache) this.updateLayout();
 		this.annotationScaleFactor = this.calculateAnnotationScaleFactor();
 		this.annotationAssets = await preloadAnnotationAssets(this.config.annotationRegions ?? []);
 		await this.setupAnnotationLayer();
@@ -1432,10 +1435,15 @@ export class FrameRenderer {
 		void previousSource?.destroy();
 	}
 
+	/**
+	 * The same scale the editor's preview uses (AnnotationOverlay's sizeScale):
+	 * the recording's width in the frame over BASE_PREVIEW_WIDTH. Scaling by the
+	 * preview's size on screen instead made text several times too big whenever
+	 * the editor window was small or the frame vertical.
+	 */
 	private calculateAnnotationScaleFactor(): number {
-		const previewWidth = this.config.previewWidth || 1920;
-		const previewHeight = this.config.previewHeight || 1080;
-		return (this.config.width / previewWidth + this.config.height / previewHeight) / 2;
+		const recordingWidth = this.layoutCache?.maskRect.width ?? this.config.width;
+		return recordingWidth / BASE_PREVIEW_WIDTH;
 	}
 
 	private hasActiveBlurAnnotations(timeMs: number): boolean {

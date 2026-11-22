@@ -23,7 +23,6 @@ import type {
 	ZoomTransitionEasing,
 } from "@/components/video-editor/types";
 import {
-	BASE_PREVIEW_HEIGHT,
 	BASE_PREVIEW_WIDTH,
 	DEFAULT_CURSOR_STYLE,
 	DEFAULT_WEBCAM_ROUNDNESS,
@@ -1512,10 +1511,9 @@ export class FrameRenderer {
 			this.config.annotationRegions.length > 0 &&
 			this.compositeCtx
 		) {
-			// Calculate scale factor based on export vs preview dimensions
-			const scaleX = this.config.width / BASE_PREVIEW_WIDTH;
-			const scaleY = this.config.height / BASE_PREVIEW_HEIGHT;
-			const scaleFactor = (scaleX + scaleY) / 2;
+			// The editor preview's scale: the recording's width in the frame over BASE_PREVIEW_WIDTH.
+			const scaleFactor =
+				(this.layoutCache?.maskRect?.width ?? this.config.width) / BASE_PREVIEW_WIDTH;
 
 			await renderAnnotations(
 				this.compositeCtx,
