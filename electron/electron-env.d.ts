@@ -1026,6 +1026,8 @@ interface Window {
 		saveShortcuts: (shortcuts: unknown) => Promise<{ success: boolean; error?: string }>;
 		getEditorStartupView: () => "home" | "editor";
 		getMcpServerStatus: () => Promise<import("../src/lib/mcpBridge/contract").McpServerStatus>;
+		getMcpAgents: () => Promise<import("../src/lib/mcpBridge/contract").McpAgentsStatus>;
+		applyMcpAgents: (request: { add: string[]; remove: string[] }) => Promise<import("../src/lib/mcpBridge/contract").McpAgentsApplyResult>;
 		setMcpServerEnabled: (
 			enabled: boolean,
 		) => Promise<import("../src/lib/mcpBridge/contract").McpServerStatus>;

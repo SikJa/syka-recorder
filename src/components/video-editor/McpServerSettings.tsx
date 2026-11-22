@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
 import { TextSwap } from "@/components/ui/motion";
+import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import type { McpServerStatus } from "@/lib/mcpBridge/contract";
 import { useScopedT } from "../../contexts/I18nContext";
+import { AgentConnectDialog, AgentLogo } from "./AgentConnect";
 import { SettingsRow } from "./SettingsRow";
 
 /** The agent endpoint: on/off, and the URL to paste into an agent's MCP config. */
@@ -13,6 +14,7 @@ export function McpServerSettings() {
 	const [status, setStatus] = useState<McpServerStatus | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [copied, setCopied] = useState(false);
+	const [agentsOpen, setAgentsOpen] = useState(false);
 
 	useEffect(() => {
 		let active = true;
@@ -61,6 +63,18 @@ export function McpServerSettings() {
 							"Lets AI agents on this computer record, open, export and send projects to Studio.",
 						)}
 					</span>
+					<Button
+						variant="secondary"
+						size="sm"
+						className="mt-1 w-fit gap-2"
+						onClick={() => setAgentsOpen(true)}
+					>
+						<AgentLogo id="claude-code" className="size-4" />
+						<AgentLogo id="cursor" className="size-4" />
+						<AgentLogo id="codex" className="size-4" />
+						Conectar agentes…
+					</Button>
+					<AgentConnectDialog open={agentsOpen} onOpenChange={setAgentsOpen} />
 					{status.enabled && (
 						<span className="flex items-center gap-2">
 							<code className="truncate font-mono text-[11px]" title={status.url}>

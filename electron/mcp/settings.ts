@@ -3,6 +3,8 @@ export const MCP_HOST = "127.0.0.1";
 export const MCP_PATH = "/mcp";
 export const DEFAULT_MCP_PORT = 4171;
 export const MCP_PORT_ENV = "SYKA_RECORDER_MCP_PORT";
+/** Passed when an agent's stdio bridge opens the app: start as usual, without stealing focus if already open. */
+export const MCP_LAUNCH_FLAG = "--mcp-launch";
 
 /** On unless the person turned it off: only `false` disables it. */
 export function isMcpEnabled(readSetting: (key: string) => unknown): boolean {

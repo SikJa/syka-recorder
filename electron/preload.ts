@@ -1106,6 +1106,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	getEditorStartupView: (): "home" | "editor" => ipcRenderer.sendSync("get-editor-startup-view"),
 	getMcpServerStatus: () => ipcRenderer.invoke("mcp-server-status"),
 	setMcpServerEnabled: (enabled: boolean) => ipcRenderer.invoke("mcp-server-set-enabled", enabled),
+	getMcpAgents: () => ipcRenderer.invoke("mcp-agents-status"),
+	applyMcpAgents: (request: { add: string[]; remove: string[] }) => ipcRenderer.invoke("mcp-agents-apply", request),
 	onMcpBridgeRequest: (callback: (request: unknown) => void) => {
 		const listener = (_event: Electron.IpcRendererEvent, request: unknown) => callback(request);
 		ipcRenderer.on("mcp-bridge-request", listener);

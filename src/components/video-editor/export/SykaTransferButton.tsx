@@ -33,9 +33,11 @@ export function SykaTransferButton({
 				variant="secondary"
 				disabled={disabled && !transfer.busy}
 				onClick={() => transfer.setOpen(true)}
+				title="Editar en Syka Studio"
+				aria-label="Editar en Syka"
 			>
 				<img src="./app-icons/syka-recorder-32.png" width={18} height={18} alt="" />
-				Editar en Syka
+				<span className="hidden lg:inline">Editar en Syka</span>
 			</Button>
 			<Dialog
 				open={transfer.open}

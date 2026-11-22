@@ -31,7 +31,9 @@ import {
 	registerIpcHandlers,
 } from "./ipc/handlers";
 import { registerMcpHandlers } from "./ipc/register/mcp";
+import { healMcpAgents } from "./mcp/agentInstall";
 import { McpController } from "./mcp/controller";
+import { MCP_LAUNCH_FLAG } from "./mcp/settings";
 import { ensureMediaServer } from "./mediaServer";
 import { hardenWebContentsNavigation, shouldHardenWebContentsType } from "./navigationPolicy";
 import { shouldGrantDisplayCapture, shouldGrantMediaPermission, shouldGrantEditorFullscreen } from "./permissionPolicy";
@@ -910,6 +912,8 @@ app.on("activate", () => {
 app.on("second-instance", (_event, commandLine) => {
 	const authCallback = authCallbacks.find(commandLine);
 	if (authCallback) authCallbacks.dispatch(authCallback);
+	// An agent's bridge probing an app that is already open: nothing to show.
+	if (commandLine.includes(MCP_LAUNCH_FLAG)) return;
 	focusOrCreateMainWindow();
 });
 
@@ -1070,6 +1074,7 @@ app.whenReady().then(async () => {
 			},
 		});
 		registerMcpHandlers(mcpController);
+		healMcpAgents();
 		void mcpController.start();
 	}
 

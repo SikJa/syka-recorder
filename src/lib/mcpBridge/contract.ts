@@ -94,3 +94,30 @@ export type McpBridgeHandlers = {
 		context: McpBridgeContext,
 	) => Promise<McpBridgeCommands[K]["result"]>;
 };
+
+/** One AI agent in the "Conectar agentes" window (electron/mcp/agentInstall.ts). */
+export type McpAgentStatus = {
+	id: string;
+	label: string;
+	/** The agent is installed here. */
+	detected: boolean;
+	/** Its config runs this copy of the bridge. */
+	connected: boolean;
+	/** Its config has an entry of ours that points somewhere else (an older install or URL). */
+	outdated: boolean;
+	config: string;
+};
+
+export type McpAgentsStatus = {
+	agents: McpAgentStatus[];
+	/** For any other agent: the command and variables to paste into its MCP settings. */
+	manual: { name: string; command: string; args: string[]; env: Record<string, string> };
+	/** One line for a terminal, Claude Code's own command. */
+	claudeCommand: string;
+};
+
+export type McpAgentsApplyResult = {
+	added: string[];
+	removed: string[];
+	failures: { id: string; error: string }[];
+};

@@ -1,25 +1,26 @@
-import { FeedbackDialog } from "@/components/feedback/FeedbackDialog";
-import { recordlyAuthConfigured } from "@/lib/auth/recordlyAuth";
 import { Separator } from "@heroui/react";
+import type { CSSProperties, FormEvent, RefObject } from "react";
+import { FeedbackDialog } from "@/components/feedback/FeedbackDialog";
+import { Button } from "@/components/ui/button";
 import {
-	House,
 	FilmStrip,
+	House,
 	ArrowClockwise as Redo2,
 	ArrowCounterClockwise as Undo2,
 } from "@/components/ui/icons";
-import type { CSSProperties, FormEvent, RefObject } from "react";
-import { Button } from "@/components/ui/button";
 import type { useI18n } from "@/contexts/I18nContext";
+import { recordlyAuthConfigured } from "@/lib/auth/recordlyAuth";
+import { AgentConnectButton } from "../AgentConnect";
+import { SykaTransferButton } from "../export/SykaTransferButton";
 import type { useExportDimensions } from "../export/useExportDimensions";
 import type { useExportSession } from "../export/useExportSession";
 import type { useExportSettings } from "../export/useExportSettings";
 import type { useExportStatusViewModel } from "../export/useExportStatusViewModel";
+import type { useSykaTransfer } from "../export/useSykaTransfer";
 import type { useVideoEditorPresets } from "../presets/useVideoEditorPresets";
 import type { useProjectState } from "../state/useProjectState";
 import { EditorExportMenu } from "./EditorExportMenu";
 import { EditorPresetMenu } from "./EditorPresetMenu";
-import { SykaTransferButton } from "../export/SykaTransferButton";
-import type { useSykaTransfer } from "../export/useSykaTransfer";
 
 // Keep the preset implementation available for future use.
 const SHOW_PRESETS_BUTTON = false;
@@ -111,7 +112,7 @@ export function EditorHeader(props: Props) {
 			style={{ WebkitAppRegion: "drag" } as CSSProperties}
 		>
 			<div
-				className={`editor-header-start flex min-w-0 items-center gap-1 ${headerLeftControlsPaddingClass}`}
+				className={`editor-header-start flex min-w-0 items-center gap-1 overflow-hidden ${headerLeftControlsPaddingClass}`}
 				style={{ WebkitAppRegion: "no-drag" } as CSSProperties}
 			>
 				<Button
@@ -227,7 +228,11 @@ export function EditorHeader(props: Props) {
 				</div>
 				{SHOW_PRESETS_BUTTON && <EditorPresetMenu t={t} presets={presets} />}
 				{recordlyAuthConfigured && <FeedbackDialog />}
-				<SykaTransferButton transfer={props.sykaTransfer} disabled={exportSession.isExporting || !project.videoPath} />
+				<AgentConnectButton />
+				<SykaTransferButton
+					transfer={props.sykaTransfer}
+					disabled={exportSession.isExporting || !project.videoPath}
+				/>
 				<EditorExportMenu
 					t={t}
 					exportSettings={exportSettings}
