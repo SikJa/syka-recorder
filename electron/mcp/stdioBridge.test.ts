@@ -5,6 +5,7 @@ import path from "node:path";
 import {
 	type BridgeCache,
 	fileCache,
+	handshakeCacheDir,
 	launchCommand,
 	McpStdioBridge,
 	parseReply,
@@ -290,5 +291,15 @@ describe("stdio bridge", () => {
 		await bridge.handleLine(initialize);
 		expect(launch).not.toHaveBeenCalled();
 		expect(JSON.parse(lines[0] ?? "{}").id).toBe(1);
+	});
+
+	it("finds the cache folder without LOCALAPPDATA, as agents start the bridge with a trimmed environment", () => {
+		expect(
+			handshakeCacheDir({ LOCALAPPDATA: "C:/Users/a/AppData/Local" }, "win32", "C:/Users/a"),
+		).toBe("C:/Users/a/AppData/Local");
+		expect(handshakeCacheDir({}, "win32", "C:/Users/a")).toBe(
+			path.join("C:/Users/a", "AppData", "Local"),
+		);
+		expect(handshakeCacheDir({}, "darwin", "/Users/a")).toBe(path.join("/Users/a", ".cache"));
 	});
 });

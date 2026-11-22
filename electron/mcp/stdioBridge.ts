@@ -335,6 +335,20 @@ export function fileCache(file: string, build: string): NonNullable<BridgeOption
 	};
 }
 
+/**
+ * Where the handshake cache lives. Agents start MCP servers with a trimmed environment
+ * (Claude Code leaves LOCALAPPDATA out), so on Windows the folder also comes from the home
+ * folder: otherwise each bridge looked elsewhere, found no cache and opened the app.
+ */
+export function handshakeCacheDir(
+	env: NodeJS.ProcessEnv,
+	platform: NodeJS.Platform,
+	home: string,
+): string {
+	if (env.LOCALAPPDATA) return env.LOCALAPPDATA;
+	return platform === "win32" ? path.join(home, "AppData", "Local") : path.join(home, ".cache");
+}
+
 /** This script's build, from its own file: an update replaces it. */
 function bridgeBuild(): string {
 	try {
@@ -348,7 +362,7 @@ function bridgeBuild(): string {
 export function runMcpStdioBridge(): void {
 	const raw = Number(process.env[MCP_PORT_ENV]);
 	const port = Number.isInteger(raw) && raw >= 1024 && raw <= 65535 ? raw : DEFAULT_MCP_PORT;
-	const cacheDir = process.env.LOCALAPPDATA ?? path.join(os.homedir(), ".cache");
+	const cacheDir = handshakeCacheDir(process.env, process.platform, os.homedir());
 	const bridge = new McpStdioBridge({
 		url: mcpEndpointUrl(port),
 		cache: fileCache(path.join(cacheDir, "SykaRecorder", "mcp-handshake.json"), bridgeBuild()),
