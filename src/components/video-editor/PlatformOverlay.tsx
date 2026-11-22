@@ -8,14 +8,16 @@ import {
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Check, DeviceMobile } from "@/components/ui/icons";
+import { glyphPaths } from "@/lib/platformGlyphs";
 import {
 	DEFAULT_PLATFORM_OVERLAY,
 	normalizePlatformOverlayPreference,
-	PLATFORM_OVERLAYS,
-	PLATFORM_OVERLAYS_VERSION,
 	type OverlayElement,
+	PLATFORM_OVERLAYS,
+	type PlatformDevice,
 	type PlatformOverlay,
 	type PlatformOverlayPreference,
+	platformOverlay,
 } from "@/lib/platformOverlays";
 import type { AspectRatio } from "@/utils/aspectRatioUtils";
 
@@ -44,12 +46,15 @@ export function usePlatformOverlayPreference() {
 }
 
 /** Overlays are drawn for the exact formats the apps use: 9:16 and 16:9. */
-export function overlaysForAspect(aspectRatio: AspectRatio): PlatformOverlay[] {
+export function overlaysForAspect(
+	aspectRatio: AspectRatio,
+	device: PlatformDevice,
+): PlatformOverlay[] {
 	const orientation =
 		aspectRatio === "9:16" ? "portrait" : aspectRatio === "16:9" ? "landscape" : null;
-	return Object.values(PLATFORM_OVERLAYS).filter(
-		(overlay) => overlay.orientation === orientation,
-	);
+	return Object.values(PLATFORM_OVERLAYS)
+		.filter((overlay) => overlay.orientation === orientation)
+		.map((overlay) => platformOverlay(overlay.id, device));
 }
 
 /**
@@ -68,7 +73,7 @@ export function PlatformOverlayMenu({
 	onChange: (next: PlatformOverlayPreference) => void;
 	onNeedsAspect: (aspect: "9:16" | "16:9") => void;
 }) {
-	const shown = overlaysForAspect(aspectRatio).find(
+	const shown = overlaysForAspect(aspectRatio, preference.device).find(
 		(overlay) => overlay.id === preference.platform,
 	);
 	const item =
@@ -86,7 +91,11 @@ export function PlatformOverlayMenu({
 					variant="ghost"
 					size="icon"
 					className={`relative h-9 w-9 ${shown ? "text-accent" : ""}`}
-					title={`Vista de app: TikTok, Instagram, YouTube (interfaces al ${PLATFORM_OVERLAYS_VERSION}; no se exporta)`}
+					title={
+						shown
+							? `${shown.label}: medido de ${shown.measuredFrom}. Solo se ve acá; no se exporta.`
+							: "Vista de app: TikTok, Instagram, YouTube. Solo se ve acá; no se exporta."
+					}
 					aria-label="Vista de app"
 				>
 					<DeviceMobile className="h-4 w-4" weight={shown ? "fill" : "regular"} />
@@ -133,202 +142,219 @@ export function PlatformOverlayMenu({
 					<span>Solo zonas seguras</span>
 					{mark(preference.mode === "safe")}
 				</DropdownMenuItem>
+				<DropdownMenuSeparator />
 				<DropdownMenuItem
 					className={item}
-					onClick={() => onChange({ ...preference, showNavBar: !preference.showNavBar })}
+					onClick={() => onChange({ ...preference, device: "iphone" })}
 				>
-					<span>Barra de navegación del celular</span>
-					{mark(preference.showNavBar)}
+					<span>Como en iPhone</span>
+					{mark(preference.device === "iphone")}
+				</DropdownMenuItem>
+				<DropdownMenuItem
+					className={item}
+					onClick={() => onChange({ ...preference, device: "android" })}
+				>
+					<span>Como en Android</span>
+					{mark(preference.device === "android")}
 				</DropdownMenuItem>
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);
 }
 
-/** 24-unit glyphs for the app buttons, drawn white like the apps do. */
-const GLYPHS: Record<string, string> = {
-	like: "M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.7 4.5c2.2 0 3.6 1.2 4.3 2.4.7-1.2 2.1-2.4 4.3-2.4 3.7 0 5.8 3.9 4.3 7.3C18.5 16.4 12 21 12 21z",
-	comment:
-		"M12 3.5c5 0 9 3.3 9 7.6s-4 7.6-9 7.6c-1 0-2-.1-2.9-.4L4.5 20l1.2-3.6C4 15 3 13.1 3 11.1 3 6.8 7 3.5 12 3.5z",
-	bookmark: "M6.5 3.5h11a1 1 0 0 1 1 1V21L12 16.8 5.5 21V4.5a1 1 0 0 1 1-1z",
-	share: "M13.5 4.5 21 11.5l-7.5 7v-4.2C8.5 14.3 5 16 3 20c.5-6.3 4.4-10.3 10.5-11.2z",
-	repost: "M7 7h10l-2.5-2.5M17 17H7l2.5 2.5M17 7v5M7 17v-5",
-	remix: "M12 4a8 8 0 1 0 8 8M12 4l3-2.5M12 4l3 2.5",
-	search: "M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13zM15.5 15.5 21 21",
-	camera: "M4 8h3.5L9 5.5h6L16.5 8H20v11H4zM12 10.5a3.2 3.2 0 1 1 0 6.4 3.2 3.2 0 0 1 0-6.4z",
-	more: "M5 12h.01M12 12h.01M19 12h.01",
-	close: "M6 6l12 12M18 6 6 18",
-};
-const STROKED = new Set(["repost", "remix", "search", "camera", "more", "close"]);
-const COUNTS: Record<string, string> = {
-	like: "24,5 mil",
-	comment: "318",
-	bookmark: "1204",
-	share: "Compartir",
-	remix: "Remix",
-};
+const SHADOW = "url(#syka-app-shadow)";
 
-function renderElement(element: OverlayElement, W: number, H: number) {
+/** One element in frame pixels (W×H), the way the app draws it. */
+function OverlayPart({ element, W, H }: { element: OverlayElement; W: number; H: number }) {
 	const x = element.x * W,
 		y = element.y * H,
 		w = element.w * W,
 		h = element.h * H;
+	const color = element.color ?? "#FFFFFF";
+	const opacity = element.opacity ?? 1;
 	switch (element.kind) {
 		case "icon": {
-			const glyph = GLYPHS[element.id] ?? GLYPHS.more;
-			const size = Math.min(w, h) * (COUNTS[element.id] ? 0.78 : 0.8);
-			const cx = x + w / 2;
-			const count = COUNTS[element.id];
+			const size = Math.min(w, h);
+			const cx = x + w / 2,
+				cy = y + h / 2;
+			const glyph = element.glyph
+				? glyphPaths(element.glyph, element.weight ?? "regular")
+				: [];
+			const scale = (size * (element.disc ? 0.55 : 1)) / 256;
 			return (
-				<g key={element.id}>
+				<g opacity={opacity}>
+					{element.disc && <circle cx={cx} cy={cy} r={size / 2} fill="rgba(0,0,0,0.3)" />}
 					<g
-						transform={`translate(${cx - size / 2} ${y}) scale(${size / 24})`}
-						fill={STROKED.has(element.id) ? "none" : "#fff"}
-						stroke={STROKED.has(element.id) ? "#fff" : "none"}
-						strokeWidth={STROKED.has(element.id) ? 2.2 : 0}
-						strokeLinecap="round"
-						strokeLinejoin="round"
+						transform={`translate(${cx} ${cy}) scale(${element.mirror ? -scale : scale} ${scale}) translate(-128 -128)`}
+						fill={color}
+						filter={element.disc ? undefined : SHADOW}
 					>
-						<path d={glyph} />
+						{glyph.map((d) => (
+							<path key={d} d={d} />
+						))}
 					</g>
-					{count ? (
-						<text
-							x={cx}
-							y={y + size + h * 0.32}
-							textAnchor="middle"
-							fontSize={h * 0.3}
-							fontWeight={600}
-							fill="#fff"
-						>
-							{count}
-						</text>
-					) : null}
-				</g>
-			);
-		}
-		case "avatar": {
-			const r = Math.min(w, h) / 2;
-			return (
-				<g key={element.id}>
-					<circle
-						cx={x + w / 2}
-						cy={y + h / 2}
-						r={r}
-						fill="#3a3a3a"
-						stroke="#fff"
-						strokeWidth={r * 0.08}
-					/>
-					<circle cx={x + w / 2} cy={y + h / 2 - r * 0.15} r={r * 0.35} fill="#9a9a9a" />
 				</g>
 			);
 		}
 		case "text":
 			return (
 				<text
-					key={element.id}
-					x={x}
-					y={y + h * 0.8}
-					fontSize={h * 0.8}
-					fontWeight={element.id === "username" || element.id === "title" ? 700 : 500}
-					fill="#fff"
+					x={element.align === "center" ? x + w / 2 : x}
+					y={y + h / 2}
+					dominantBaseline="central"
+					textAnchor={element.align === "center" ? "middle" : "start"}
+					fontSize={(element.fontSize ?? 0.02) * H}
+					fontWeight={element.fontWeight ?? 400}
+					fill={color}
+					opacity={opacity}
+					filter={SHADOW}
 				>
-					{element.label}
+					{element.text}
 				</text>
 			);
-		case "pill": {
-			const solid = element.label === "Suscribirse";
+		case "avatar": {
+			const cx = x + w / 2,
+				cy = y + h / 2;
+			const size = Math.min(w, h);
+			const badge = size * 0.32;
 			return (
-				<g key={element.id}>
+				<g>
+					{element.shape === "rounded" ? (
+						<rect
+							x={cx - size / 2}
+							y={cy - size / 2}
+							width={size}
+							height={size}
+							rx={size * 0.18}
+							fill="url(#syka-app-photo)"
+							stroke={element.border ? "#FFFFFF" : "none"}
+							strokeWidth={size * 0.05}
+						/>
+					) : (
+						<circle
+							cx={cx}
+							cy={cy}
+							r={size / 2}
+							fill={element.glyph ? "#2B2B2B" : "url(#syka-app-photo)"}
+							stroke={element.border ? "#FFFFFF" : "none"}
+							strokeWidth={size * 0.035}
+						/>
+					)}
+					{element.glyph && (
+						<g
+							transform={`translate(${cx} ${cy}) scale(${(size * 0.5) / 256}) translate(-128 -128)`}
+							fill="#FFFFFF"
+						>
+							{glyphPaths(element.glyph, "fill").map((d) => (
+								<path key={d} d={d} />
+							))}
+						</g>
+					)}
+					{element.badge === "follow" && (
+						<g>
+							<circle cx={cx} cy={cy + size / 2} r={badge / 2} fill="#FE2C55" />
+							<g
+								transform={`translate(${cx} ${cy + size / 2}) scale(${(badge * 0.7) / 256}) translate(-128 -128)`}
+								fill="#FFFFFF"
+							>
+								{glyphPaths("Plus", "bold").map((d) => (
+									<path key={d} d={d} />
+								))}
+							</g>
+						</g>
+					)}
+				</g>
+			);
+		}
+		case "pill": {
+			const radius = (element.radius ?? 0.5) * h;
+			return (
+				<g opacity={opacity}>
 					<rect
 						x={x}
 						y={y}
 						width={w}
 						height={h}
-						rx={h / 2}
-						fill={solid ? "#fff" : "rgba(0,0,0,0.35)"}
+						rx={radius}
+						fill={element.fill ?? "none"}
+						stroke={element.stroke ?? "none"}
+						strokeWidth={element.stroke ? Math.max(2, h * 0.045) : 0}
 					/>
-					{!solid && <circle cx={x + h / 2} cy={y + h / 2} r={h * 0.38} fill="#9a9a9a" />}
-					<text
-						x={solid ? x + w / 2 : x + h * 1.05}
-						y={y + h * 0.68}
-						textAnchor={solid ? "middle" : "start"}
-						fontSize={h * 0.5}
-						fontWeight={600}
-						fill={solid ? "#0f0f0f" : "#fff"}
-					>
-						{element.label}
-					</text>
-				</g>
-			);
-		}
-		case "bar": {
-			const slots = element.id === "controls" ? 0 : 5;
-			return (
-				<g key={element.id}>
-					<rect x={x} y={y} width={w} height={h} fill="rgba(0,0,0,0.55)" />
-					{Array.from({ length: slots }, (_, index) => (
-						<rect
-							key={index}
-							x={x + (w / slots) * (index + 0.5) - h * 0.18}
-							y={y + h * 0.32}
-							width={h * 0.36}
-							height={h * 0.36}
-							rx={h * 0.08}
-							fill={index === 2 ? "#fff" : "rgba(255,255,255,0.8)"}
-						/>
-					))}
-					{element.id === "controls" && (
-						<>
-							<path
-								d={`M${x + h * 0.4} ${y + h * 0.28}l${h * 0.36} ${h * 0.22}-${h * 0.36} ${h * 0.22}z`}
-								fill="#fff"
-							/>
-							<text x={x + h * 1.2} y={y + h * 0.62} fontSize={h * 0.32} fill="#fff">
-								0:42 / 3:15
-							</text>
-							{[0, 1, 2, 3].map((index) => (
-								<rect
-									key={index}
-									x={x + w - h * (0.75 + index * 0.75)}
-									y={y + h * 0.32}
-									width={h * 0.36}
-									height={h * 0.36}
-									rx={h * 0.08}
-									fill="rgba(255,255,255,0.85)"
-								/>
-							))}
-						</>
+					{element.text && (
+						<text
+							x={x + w / 2}
+							y={y + h / 2}
+							dominantBaseline="central"
+							textAnchor="middle"
+							fontSize={(element.fontSize ?? 0.02) * H}
+							fontWeight={element.fontWeight ?? 600}
+							fill={color}
+						>
+							{element.text}
+						</text>
 					)}
 				</g>
 			);
 		}
-		case "progress":
+		case "progress": {
+			const played = element.played ?? 0;
+			const track = "rgba(255,255,255,0.3)";
+			const fill = element.playedColor ?? "#FFFFFF";
+			const segments = element.segments ?? 0;
+			if (segments > 0) {
+				const gap = W * 0.006;
+				const segment = (w - gap * (segments - 1)) / segments;
+				return (
+					<g>
+						{Array.from({ length: segments }, (_, index) => {
+							const left = x + index * (segment + gap);
+							const share = Math.min(1, Math.max(0, played * segments - index));
+							return (
+								<g key={`segment-${left}`}>
+									<rect
+										x={left}
+										y={y}
+										width={segment}
+										height={h}
+										rx={h / 2}
+										fill={track}
+									/>
+									<rect
+										x={left}
+										y={y}
+										width={segment * share}
+										height={h}
+										rx={h / 2}
+										fill={fill}
+									/>
+								</g>
+							);
+						})}
+					</g>
+				);
+			}
 			return (
-				<g key={element.id}>
-					<rect x={x} y={y} width={w} height={h} fill="rgba(255,255,255,0.35)" />
-					<rect
-						x={x}
-						y={y}
-						width={w * 0.35}
-						height={h}
-						fill={element.id === "progress" && W > H ? "#ff0033" : "#fff"}
-					/>
+				<g>
+					<rect x={x} y={y} width={w} height={h} fill={track} />
+					<rect x={x} y={y} width={w * played} height={h} fill={fill} />
+					{element.knob && (
+						<circle
+							cx={x + w * played}
+							cy={y + h / 2}
+							r={Math.max(h * 1.6, 6)}
+							fill={fill}
+						/>
+					)}
 				</g>
 			);
-		case "gradient":
+		}
+		case "scrim":
 			return (
-				<rect
-					key={element.id}
-					x={x}
-					y={y}
-					width={w}
-					height={h}
-					fill="url(#syka-overlay-fade)"
-				/>
+				<rect x={x} y={y} width={w} height={h} fill={element.fill ?? "rgba(0,0,0,0.35)"} />
 			);
 		case "area":
 			return (
-				<g key={element.id}>
+				<g>
 					<rect
 						x={x}
 						y={y}
@@ -336,7 +362,7 @@ function renderElement(element: OverlayElement, W: number, H: number) {
 						height={h}
 						rx={8}
 						fill="rgba(255,255,255,0.06)"
-						stroke="rgba(255,255,255,0.7)"
+						stroke="rgba(255,255,255,0.75)"
 						strokeWidth={2}
 						strokeDasharray="10 8"
 					/>
@@ -345,9 +371,9 @@ function renderElement(element: OverlayElement, W: number, H: number) {
 						y={y + 34}
 						fontSize={26}
 						fontWeight={600}
-						fill="rgba(255,255,255,0.85)"
+						fill="rgba(255,255,255,0.9)"
 					>
-						{element.label}
+						{element.text}
 					</text>
 				</g>
 			);
@@ -362,7 +388,7 @@ export function PlatformOverlayLayer({
 	aspectRatio: AspectRatio;
 	preference: PlatformOverlayPreference;
 }) {
-	const overlay = overlaysForAspect(aspectRatio).find(
+	const overlay = overlaysForAspect(aspectRatio, preference.device).find(
 		(candidate) => candidate.id === preference.platform,
 	);
 	if (!overlay) return null;
@@ -370,9 +396,6 @@ export function PlatformOverlayLayer({
 	const W = portrait ? 1080 : 1920,
 		H = portrait ? 1920 : 1080;
 	const safe = overlay.safe;
-	const elements = overlay.elements.filter(
-		(element) => !element.optional || preference.showNavBar,
-	);
 	return (
 		<svg
 			className="pointer-events-none absolute inset-0 z-30 h-full w-full"
@@ -380,74 +403,67 @@ export function PlatformOverlayLayer({
 			preserveAspectRatio="none"
 			aria-hidden="true"
 			data-platform-overlay={overlay.id}
-			style={{ fontFamily: "Inter, system-ui, sans-serif" }}
+			style={{
+				fontFamily: overlay.font ?? "Roboto, Helvetica Neue, Inter, system-ui, sans-serif",
+			}}
 		>
 			<defs>
-				<linearGradient id="syka-overlay-fade" x1="0" y1="0" x2="0" y2="1">
-					<stop offset="0" stopColor="#000" stopOpacity="0" />
-					<stop offset="1" stopColor="#000" stopOpacity="0.6" />
-				</linearGradient>
-				<filter id="syka-overlay-shadow" x="-10%" y="-10%" width="120%" height="120%">
+				<filter id="syka-app-shadow" x="-20%" y="-20%" width="140%" height="140%">
 					<feDropShadow
 						dx="0"
 						dy="1"
-						stdDeviation="2.5"
+						stdDeviation="2"
 						floodColor="#000"
-						floodOpacity="0.55"
+						floodOpacity="0.45"
 					/>
 				</filter>
+				<linearGradient id="syka-app-photo" x1="0" y1="0" x2="1" y2="1">
+					<stop offset="0" stopColor="#8a8f98" />
+					<stop offset="1" stopColor="#3d4148" />
+				</linearGradient>
 			</defs>
-			{preference.mode === "safe" ? (
-				safe ? (
-					<g>
-						<path
-							d={`M0 0H${W}V${H}H0Z M${safe.x * W} ${safe.y * H}v${safe.h * H}h${safe.w * W}v${-safe.h * H}Z`}
-							fill="rgba(244,53,53,0.22)"
-							fillRule="evenodd"
-						/>
-						<rect
-							x={safe.x * W}
-							y={safe.y * H}
-							width={safe.w * W}
-							height={safe.h * H}
-							fill="none"
-							stroke="rgba(244,53,53,0.85)"
-							strokeWidth={3}
-							strokeDasharray="14 10"
-						/>
-						<text
-							x={safe.x * W + 16}
-							y={safe.y * H + 40}
-							fontSize={30}
-							fontWeight={600}
-							fill="#fff"
-							filter="url(#syka-overlay-shadow)"
-						>
-							{`Zona segura · ${overlay.label}`}
-						</text>
-					</g>
-				) : (
-					<g>
-						{overlay.elements
-							.filter((element) => element.kind === "area")
-							.map((element) => renderElement(element, W, H))}
-					</g>
-				)
+			{preference.mode === "app" ? (
+				overlay.elements
+					.filter((element) => !element.guide)
+					.map((element) => (
+						<OverlayPart key={element.id} element={element} W={W} H={H} />
+					))
 			) : (
-				<g opacity={0.92} filter="url(#syka-overlay-shadow)">
+				<g>
 					{safe && (
-						<rect
-							x={safe.x * W}
-							y={safe.y * H}
-							width={safe.w * W}
-							height={safe.h * H}
-							fill="none"
-							stroke="rgba(255,255,255,0.35)"
-							strokeWidth={2}
-							strokeDasharray="12 10"
-						/>
+						<>
+							<path
+								d={`M0 0H${W}V${H}H0Z M${safe.x * W} ${safe.y * H}v${safe.h * H}h${safe.w * W}v${-safe.h * H}Z`}
+								fill="rgba(244,53,53,0.22)"
+								fillRule="evenodd"
+							/>
+							<rect
+								x={safe.x * W}
+								y={safe.y * H}
+								width={safe.w * W}
+								height={safe.h * H}
+								fill="none"
+								stroke="rgba(244,53,53,0.85)"
+								strokeWidth={3}
+								strokeDasharray="14 10"
+							/>
+							<text
+								x={safe.x * W + 16}
+								y={safe.y * H + 40}
+								fontSize={30}
+								fontWeight={600}
+								fill="#fff"
+								filter={SHADOW}
+							>
+								{`Zona segura · ${overlay.label}`}
+							</text>
+						</>
 					)}
-					{elements.map((element) => renderElement(element, W, H))}
+					{overlay.elements
+						.filter((element) => element.guide)
+						.map((element) => (
+							<OverlayPart key={element.id} element={element} W={W} H={H} />
+						))}
 				</g>
 			)}
 		</svg>
