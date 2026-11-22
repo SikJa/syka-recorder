@@ -141,8 +141,8 @@ export class McpStdioBridge {
 		if (method === undefined || !HANDSHAKE.has(method) || this.session !== null) return false;
 		const cache = this.options.cache?.read() ?? null;
 		if (cache === null) return false;
-		// Before the first answer from the cache, an app that is already open answers itself.
-		if (!this.servedLocally && (this.ready !== null || (await this.answers()))) return false;
+		// Always from the cache, also with the app open: asking it first meant a slow or busy app
+		// looked closed and got "opened" again, which brought its window to the front.
 		this.servedLocally = true;
 		if (method === "notifications/initialized") return true;
 		if (message.id === undefined) return true;
@@ -197,6 +197,10 @@ export class McpStdioBridge {
 		this.options.write(`${JSON.stringify(message)}\n`);
 	}
 
+	/**
+	 * Whether the app is there. A slow answer still means it is open (busy recording or
+	 * exporting): only a refused connection means it is closed and has to be opened.
+	 */
 	private async answers(): Promise<boolean> {
 		try {
 			await this.fetch(this.options.url, {
@@ -204,8 +208,9 @@ export class McpStdioBridge {
 				signal: AbortSignal.timeout(1_500),
 			});
 			return true;
-		} catch {
-			return false;
+		} catch (error) {
+			const name = error instanceof Error ? error.name : "";
+			return name === "TimeoutError" || name === "AbortError";
 		}
 	}
 

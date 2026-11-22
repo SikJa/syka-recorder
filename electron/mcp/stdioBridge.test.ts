@@ -255,4 +255,40 @@ describe("stdio bridge", () => {
 		expect(fileCache(file, "build-1").read()).toEqual(saved);
 		expect(fileCache(file, "build-2").read()).toBeNull();
 	});
+
+	it("with a cache it greets from there even when the app is open, without touching it", async () => {
+		const cache = {
+			value: {
+				initialize: { protocolVersion: "2025-06-18" },
+				tools: { tools: [{ name: "status" }] },
+			} as BridgeCache | null,
+		};
+		const { bridge, fetch, launch, replies } = setup(() => json({}), true, cache);
+		await bridge.handleLine(initialize);
+		await bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }));
+		expect(replies().map((reply) => reply.id)).toEqual([1, 2]);
+		expect(fetch).not.toHaveBeenCalled();
+		expect(launch).not.toHaveBeenCalled();
+	});
+
+	it("a busy app that answers slowly counts as open: it is not opened again", async () => {
+		const lines: string[] = [];
+		const launch = vi.fn();
+		const bridge = new McpStdioBridge({
+			url: URL,
+			launch,
+			write: (line) => lines.push(line),
+			log: () => undefined,
+			fetch: (async (_url: string, init?: RequestInit) => {
+				if (init?.method === "GET")
+					throw Object.assign(new Error("timed out"), { name: "TimeoutError" });
+				return json({ jsonrpc: "2.0", id: 1, result: {} }, { "mcp-session-id": "s1" });
+			}) as unknown as typeof fetch,
+			sleep: async () => undefined,
+			launchTimeoutMs: 0,
+		});
+		await bridge.handleLine(initialize);
+		expect(launch).not.toHaveBeenCalled();
+		expect(JSON.parse(lines[0] ?? "{}").id).toBe(1);
+	});
 });
