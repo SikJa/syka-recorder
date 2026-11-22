@@ -4,8 +4,14 @@
 // is closed, opens it first. So an agent's config needs no URL, and nobody has
 // to keep a port up by hand. Self-contained (no SDK): it is built on its own
 // into dist-electron/mcp-stdio.cjs and runs outside the app.
+//
+// Agents start their MCP servers with every new chat and only ask for the tool
+// list. With the app closed, the bridge answers that handshake from a cache of
+// the last one the app gave, and opens Syka Recorder only for a real call.
 
 import { spawn } from "node:child_process";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { DEFAULT_MCP_PORT, MCP_LAUNCH_FLAG, MCP_PORT_ENV, mcpEndpointUrl } from "./settings";
@@ -25,10 +31,18 @@ const VERSION_HEADER = "mcp-protocol-version";
 /** How long a closed app gets to open and start listening. */
 const LAUNCH_TIMEOUT_MS = 45_000;
 
+/** What the app answered to `initialize` and `tools/list`: enough to greet an agent without it. */
+export type BridgeCache = { initialize: Record<string, unknown>; tools: Record<string, unknown> };
+
+/** The handshake the app answers without anything open: served from the cache while it is closed. */
+const HANDSHAKE = new Set(["initialize", "notifications/initialized", "tools/list", "ping"]);
+
 export type BridgeOptions = {
 	url: string;
-	/** Opens Syka Recorder; called once, only when nothing answers at `url`. */
+	/** Opens Syka Recorder; called once, only when nothing answers at `url` and a real call needs it. */
 	launch(): void;
+	/** The last handshake the app gave; without it the first chat opens the app once to learn it. */
+	cache?: { read(): BridgeCache | null; write(cache: BridgeCache): void };
 	write(line: string): void;
 	log(message: string): void;
 	fetch?: typeof fetch;
@@ -63,6 +77,10 @@ export class McpStdioBridge {
 	private protocolVersion: string | null = null;
 	/** Replayed when the app restarts and forgets our session. */
 	private initialize: JsonRpcMessage | null = null;
+	/** The handshake was answered from the cache: the app gets the agent's initialize before the first real call. */
+	private servedLocally = false;
+	/** What the app answered this time, to refresh the cache once both parts arrive. */
+	private fresh: Partial<BridgeCache> = {};
 
 	constructor(options: BridgeOptions) {
 		this.options = options;
@@ -86,10 +104,16 @@ export class McpStdioBridge {
 		}
 		if (message.method === "initialize") this.initialize = message;
 		try {
+			if (await this.answerLocally(message)) return;
 			if (!(await this.ensureApp())) {
 				throw new Error(
 					"Syka Recorder no respondió. Abrilo y fijate que «Agentes de IA» esté activado en Ajustes.",
 				);
+			}
+			// The handshake came from the cache: the app has not met this agent yet.
+			if (this.servedLocally && this.session === null && message.method !== "initialize") {
+				this.servedLocally = false;
+				await this.reinitialize();
 			}
 			await this.forward(message, true);
 		} catch (error) {
@@ -104,6 +128,67 @@ export class McpStdioBridge {
 					code: -32000,
 					message: error instanceof Error ? error.message : String(error),
 				},
+			});
+		}
+	}
+
+	/**
+	 * The handshake from the cache while the app is closed, so a new chat does not open it.
+	 * True when the message was answered here.
+	 */
+	private async answerLocally(message: JsonRpcMessage): Promise<boolean> {
+		const method = message.method;
+		if (method === undefined || !HANDSHAKE.has(method) || this.session !== null) return false;
+		const cache = this.options.cache?.read() ?? null;
+		if (cache === null) return false;
+		// Before the first answer from the cache, an app that is already open answers itself.
+		if (!this.servedLocally && (this.ready !== null || (await this.answers()))) return false;
+		this.servedLocally = true;
+		if (method === "notifications/initialized") return true;
+		if (message.id === undefined) return true;
+		if (method === "initialize") {
+			const requested = (message.params as { protocolVersion?: unknown } | undefined)
+				?.protocolVersion;
+			const version =
+				typeof requested === "string" ? requested : cache.initialize.protocolVersion;
+			if (typeof version === "string") this.protocolVersion = version;
+			this.reply({
+				jsonrpc: "2.0",
+				id: message.id,
+				result: { ...cache.initialize, protocolVersion: version },
+			});
+			return true;
+		}
+		this.reply({
+			jsonrpc: "2.0",
+			id: message.id,
+			result: method === "tools/list" ? cache.tools : {},
+		});
+		return true;
+	}
+
+	/** Keeps what the app answered to the handshake, for the next chat. */
+	private remember(message: JsonRpcMessage, reply: JsonRpcMessage): void {
+		if (
+			this.options.cache === undefined ||
+			reply.id !== message.id ||
+			typeof reply.result !== "object" ||
+			reply.result === null
+		)
+			return;
+		const result = reply.result as Record<string, unknown>;
+		if (message.method === "initialize") this.fresh.initialize = result;
+		// Only the first page: the cache answers a plain `tools/list`.
+		else if (
+			message.method === "tools/list" &&
+			(message.params as { cursor?: unknown } | undefined)?.cursor === undefined
+		)
+			this.fresh.tools = result;
+		else return;
+		if (this.fresh.initialize !== undefined && this.fresh.tools !== undefined) {
+			this.options.cache.write({
+				initialize: this.fresh.initialize,
+				tools: this.fresh.tools,
 			});
 		}
 	}
@@ -184,6 +269,7 @@ export class McpStdioBridge {
 					?.protocolVersion;
 				if (typeof version === "string") this.protocolVersion = version;
 			}
+			this.remember(message, reply);
 			this.reply(reply);
 		}
 	}
@@ -215,11 +301,52 @@ export function launchCommand(
 		: { command: execPath, args: [path.dirname(scriptDir), MCP_LAUNCH_FLAG] };
 }
 
+/**
+ * The handshake cache on disk, tied to this build of the bridge: after an update
+ * the tool list may have changed, so the first chat asks the app again.
+ */
+export function fileCache(file: string, build: string): NonNullable<BridgeOptions["cache"]> {
+	return {
+		read: () => {
+			try {
+				const saved = JSON.parse(readFileSync(file, "utf8")) as {
+					build?: unknown;
+				} & Partial<BridgeCache>;
+				return saved.build === build && saved.initialize && saved.tools
+					? { initialize: saved.initialize, tools: saved.tools }
+					: null;
+			} catch {
+				return null;
+			}
+		},
+		write: (cache) => {
+			try {
+				mkdirSync(path.dirname(file), { recursive: true });
+				writeFileSync(file, JSON.stringify({ build, ...cache }));
+			} catch {
+				// Without a cache the next chat just opens the app, as before.
+			}
+		},
+	};
+}
+
+/** This script's build, from its own file: an update replaces it. */
+function bridgeBuild(): string {
+	try {
+		const info = statSync(__filename);
+		return `${process.execPath}|${info.size}|${Math.round(info.mtimeMs)}`;
+	} catch {
+		return process.execPath;
+	}
+}
+
 export function runMcpStdioBridge(): void {
 	const raw = Number(process.env[MCP_PORT_ENV]);
 	const port = Number.isInteger(raw) && raw >= 1024 && raw <= 65535 ? raw : DEFAULT_MCP_PORT;
+	const cacheDir = process.env.LOCALAPPDATA ?? path.join(os.homedir(), ".cache");
 	const bridge = new McpStdioBridge({
 		url: mcpEndpointUrl(port),
+		cache: fileCache(path.join(cacheDir, "SykaRecorder", "mcp-handshake.json"), bridgeBuild()),
 		launch: () => {
 			const { command, args } = launchCommand(process.execPath, __dirname);
 			const env = { ...process.env };

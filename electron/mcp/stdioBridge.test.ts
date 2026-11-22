@@ -1,5 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
-import { launchCommand, McpStdioBridge, parseReply } from "./stdioBridge";
+import { mkdtempSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+	type BridgeCache,
+	fileCache,
+	launchCommand,
+	McpStdioBridge,
+	parseReply,
+} from "./stdioBridge";
 
 const URL = "http://127.0.0.1:4171/mcp";
 
@@ -10,7 +19,11 @@ function json(body: unknown, headers: Record<string, string> = {}, status = 200)
 	});
 }
 
-function setup(answer: (init: RequestInit) => Response, up = true) {
+function setup(
+	answer: (init: RequestInit) => Response,
+	up = true,
+	cache?: { value: BridgeCache | null },
+) {
 	const lines: string[] = [];
 	const launch = vi.fn();
 	let listening = up;
@@ -30,6 +43,16 @@ function setup(answer: (init: RequestInit) => Response, up = true) {
 		fetch: fetch as unknown as typeof globalThis.fetch,
 		sleep: async () => undefined,
 		launchTimeoutMs: 5_000,
+		...(cache === undefined
+			? {}
+			: {
+					cache: {
+						read: () => cache.value,
+						write: (next: BridgeCache) => {
+							cache.value = next;
+						},
+					},
+				}),
 	});
 	const replies = () => lines.map((line) => JSON.parse(line));
 	return { bridge, launch, fetch, replies };
@@ -129,5 +152,107 @@ describe("stdio bridge", () => {
 			"B:\\repo",
 			"--mcp-launch",
 		]);
+	});
+
+	it("greets a new chat from the cache without opening the app, and opens it for a real call", async () => {
+		const cache = {
+			value: {
+				initialize: {
+					protocolVersion: "2025-06-18",
+					capabilities: { tools: {} },
+					serverInfo: { name: "Syka Recorder", version: "1.4.5" },
+				},
+				tools: { tools: [{ name: "status" }] },
+			} as BridgeCache | null,
+		};
+		const posted: string[] = [];
+		const { bridge, launch, replies } = setup(
+			(init) => {
+				const body = JSON.parse(String(init.body));
+				posted.push(body.method);
+				if (body.method === "initialize")
+					return json(
+						{ jsonrpc: "2.0", id: body.id, result: {} },
+						{ "mcp-session-id": "s1" },
+					);
+				if (body.method === "notifications/initialized")
+					return new Response(null, { status: 202 });
+				return json({ jsonrpc: "2.0", id: body.id, result: { content: [] } });
+			},
+			false,
+			cache,
+		);
+		await bridge.handleLine(
+			JSON.stringify({
+				jsonrpc: "2.0",
+				id: 1,
+				method: "initialize",
+				params: { protocolVersion: "2025-03-26" },
+			}),
+		);
+		await bridge.handleLine(
+			JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+		);
+		await bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }));
+		expect(launch).not.toHaveBeenCalled();
+		expect(replies()).toEqual([
+			{
+				jsonrpc: "2.0",
+				id: 1,
+				result: {
+					protocolVersion: "2025-03-26",
+					capabilities: { tools: {} },
+					serverInfo: { name: "Syka Recorder", version: "1.4.5" },
+				},
+			},
+			{ jsonrpc: "2.0", id: 2, result: { tools: [{ name: "status" }] } },
+		]);
+		await bridge.handleLine(
+			JSON.stringify({
+				jsonrpc: "2.0",
+				id: 3,
+				method: "tools/call",
+				params: { name: "status" },
+			}),
+		);
+		expect(launch).toHaveBeenCalledTimes(1);
+		// The app meets the agent first (its own initialize), then gets the call.
+		expect(posted).toEqual(["initialize", "notifications/initialized", "tools/call"]);
+		expect(replies().at(-1)).toEqual({ jsonrpc: "2.0", id: 3, result: { content: [] } });
+	});
+
+	it("with the app open it answers itself, and the cache learns its handshake", async () => {
+		const cache = { value: null as BridgeCache | null };
+		const { bridge } = setup(
+			(init) => {
+				const body = JSON.parse(String(init.body));
+				if (body.method === "initialize")
+					return json(
+						{ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18" } },
+						{ "mcp-session-id": "s1" },
+					);
+				return json({
+					jsonrpc: "2.0",
+					id: body.id,
+					result: { tools: [{ name: "export_mp4" }] },
+				});
+			},
+			true,
+			cache,
+		);
+		await bridge.handleLine(initialize);
+		await bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }));
+		expect(cache.value).toEqual({
+			initialize: { protocolVersion: "2025-06-18" },
+			tools: { tools: [{ name: "export_mp4" }] },
+		});
+	});
+
+	it("the cache on disk belongs to one build: after an update it asks the app again", () => {
+		const file = path.join(mkdtempSync(path.join(os.tmpdir(), "bridge-")), "cache.json");
+		const saved = { initialize: { protocolVersion: "x" }, tools: { tools: [] } };
+		fileCache(file, "build-1").write(saved);
+		expect(fileCache(file, "build-1").read()).toEqual(saved);
+		expect(fileCache(file, "build-2").read()).toBeNull();
 	});
 });
