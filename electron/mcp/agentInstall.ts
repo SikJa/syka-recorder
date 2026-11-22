@@ -49,7 +49,13 @@ export function bridgeSpec(): McpServerSpec {
 function resolvePath(location: AgentPath): string {
 	const qaHome = process.env[AGENT_HOME_ENV];
 	if (qaHome) return path.join(qaHome, location.root, location.path);
-	return path.join(location.root === "home" ? homedir() : app.getPath("appData"), location.path);
+	const root =
+		location.root === "home"
+			? homedir()
+			: location.root === "appData"
+				? app.getPath("appData")
+				: (process.env.LOCALAPPDATA ?? path.join(homedir(), "AppData", "Local"));
+	return path.join(root, location.path);
 }
 
 function readConfig(target: AgentTarget): string | null {

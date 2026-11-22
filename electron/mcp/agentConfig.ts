@@ -14,6 +14,7 @@ export const SERVER_NAME = "syka-recorder";
 export type ServerEntry = Record<string, string | string[] | boolean | Record<string, string>>;
 
 export type AgentId =
+	| "syka-code"
 	| "claude-code"
 	| "claude-desktop"
 	| "cursor"
@@ -27,8 +28,8 @@ export type AgentId =
 /** How a config file spells its server map: JSON under `mcpServers` (VS Code: `servers`, OpenCode: `mcp`), or Codex's TOML tables. */
 export type ConfigFormat = "mcpServers" | "servers" | "mcp" | "toml";
 
-/** A path under the home folder, or under the desktop apps' folder (%APPDATA% on Windows). */
-export type AgentPath = { root: "home" | "appData"; path: string };
+/** A path under the home folder, the desktop apps' folder (%APPDATA% on Windows) or %LOCALAPPDATA%. */
+export type AgentPath = { root: "home" | "appData" | "localAppData"; path: string };
 
 export type AgentTarget = {
 	id: AgentId;
@@ -52,12 +53,23 @@ const stdio =
 
 const home = (path: string): AgentPath => ({ root: "home", path });
 const appData = (path: string): AgentPath => ({ root: "appData", path });
+const localAppData = (path: string): AgentPath => ({ root: "localAppData", path });
 
 // The same agents and files as Syka Studio, in the order the UI lists them.
 // Claude Code's user scope is the top-level `mcpServers` of ~/.claude.json,
 // the file `claude mcp add --scope user` edits. OpenCode spells a stdio
 // server as one `command` array and its variables as `environment`.
 export const AGENT_TARGETS: readonly AgentTarget[] = [
+	// Syka Code reads its connectors from Claude Code's user config: one
+	// entry serves both, so their switches move together.
+	{
+		id: "syka-code",
+		label: "Syka Code",
+		marker: localAppData("Syka Code"),
+		config: home(".claude.json"),
+		format: "mcpServers",
+		entry: stdio({ type: "stdio" }),
+	},
 	{
 		id: "claude-code",
 		label: "Claude Code",

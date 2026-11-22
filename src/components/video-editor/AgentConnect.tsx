@@ -6,6 +6,7 @@ import codex from "@/assets/agents/codex.svg?raw";
 import cursor from "@/assets/agents/cursor.svg?raw";
 import geminiCli from "@/assets/agents/gemini-cli.svg?raw";
 import opencode from "@/assets/agents/opencode.svg?raw";
+import sykaCode from "@/assets/agents/syka-code.png";
 import vscode from "@/assets/agents/vscode.svg?raw";
 import windsurf from "@/assets/agents/windsurf.svg?raw";
 import { Button } from "@/components/ui/button";
@@ -22,6 +23,9 @@ import { toast } from "@/components/ui/toast";
 import type { McpAgentStatus, McpAgentsStatus } from "@/lib/mcpBridge/contract";
 
 /** Each agent's mark (the same files as Syka Studio), drawn in currentColor, and its brand tint. */
+/** Syka Code's mark is its app icon, the "composing" orb, as a picture. */
+const PICTURE_LOGOS: Record<string, string> = { "syka-code": sykaCode };
+
 const AGENT_LOGOS: Record<string, { svg: string; color?: string }> = {
 	"claude-code": { svg: claudeCode, color: "#D97757" },
 	"claude-desktop": { svg: claudeDesktop, color: "#D97757" },
@@ -39,6 +43,18 @@ const AGENT_LOGOS: Record<string, { svg: string; color?: string }> = {
  * them (size and colour), which shrank and tinted the marks.
  */
 export function AgentLogo({ id, className = "size-6" }: { id: string; className?: string }) {
+	const picture = PICTURE_LOGOS[id];
+	if (picture) {
+		return (
+			<img
+				alt=""
+				aria-hidden="true"
+				draggable={false}
+				className={`shrink-0 object-contain ${className}`}
+				src={picture}
+			/>
+		);
+	}
 	const logo = AGENT_LOGOS[id];
 	if (!logo) return null;
 	const svg = logo.svg.split("currentColor").join(logo.color ?? "#F4F4F5");
@@ -51,6 +67,38 @@ export function AgentLogo({ id, className = "size-6" }: { id: string; className?
 			src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`}
 		/>
 	);
+}
+
+/** Through main: the renderer's own clipboard API is refused by the permission handler. */
+async function copyText(text: string): Promise<boolean> {
+	try {
+		if (window.electronAPI?.writeClipboardText)
+			return await window.electronAPI.writeClipboardText(text);
+		await navigator.clipboard.writeText(text);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** What to paste into any agent's chat so it adds the connection itself. */
+export function agentMessage(status: McpAgentsStatus): string {
+	const { name, command, args, env } = status.manual;
+	return [
+		`Agregá el servidor MCP de Syka Recorder a tu configuración como servidor LOCAL (stdio), no como URL. Este servidor abre Syka Recorder solo cuando hace falta.`,
+		``,
+		`- Nombre: ${name}`,
+		`- Comando: ${command}`,
+		`- Argumentos: ${args.join(" ")}`,
+		`- Variables de entorno: ${Object.entries(env)
+			.map(([key, value]) => `${key}=${value}`)
+			.join(", ")}`,
+		``,
+		`Si sos Claude Code (o Syka Code), alcanza con correr:`,
+		status.claudeCommand,
+		``,
+		`Cuando termines, avisame que abra un chat nuevo para usar las herramientas de Syka Recorder.`,
+	].join("\n");
 }
 
 function useMcpAgents(open: boolean) {
@@ -122,7 +170,7 @@ export function AgentConnectDialog({
 }) {
 	const [status, refresh] = useMcpAgents(open);
 	const [pending, setPending] = useState<Record<string, boolean>>({});
-	const [copied, setCopied] = useState<"command" | "json" | null>(null);
+	const [copied, setCopied] = useState(false);
 
 	const apply = async (add: string[], remove: string[]) => {
 		if (add.length + remove.length === 0) return;
@@ -165,29 +213,12 @@ export function AgentConnectDialog({
 	const connectable = agents.filter(
 		(agent) => agent.detected && (!agent.connected || agent.outdated),
 	);
-	const copy = async (kind: "command" | "json") => {
+	const copyMessage = async () => {
 		if (!status) return;
-		const text =
-			kind === "command"
-				? status.claudeCommand
-				: JSON.stringify(
-						{
-							mcpServers: {
-								[status.manual.name]: {
-									command: status.manual.command,
-									args: status.manual.args,
-									env: status.manual.env,
-								},
-							},
-						},
-						null,
-						2,
-					);
-		try {
-			await navigator.clipboard.writeText(text);
-			setCopied(kind);
-			window.setTimeout(() => setCopied(null), 1500);
-		} catch {
+		if (await copyText(agentMessage(status))) {
+			setCopied(true);
+			window.setTimeout(() => setCopied(false), 2000);
+		} else {
 			toast.error("No se pudo copiar.");
 		}
 	};
@@ -201,10 +232,10 @@ export function AgentConnectDialog({
 						Conectá tu agente de IA
 					</DialogTitle>
 					<DialogDescription>
-						Claude Code, Cursor, Codex y los demás pueden grabar, cortar, exportar y
-						pasar tus videos a Studio. Se conecta una sola vez: si Syka Recorder está
-						cerrado, el agente lo abre solo. Siempre vas a ver la barra de grabación y
-						podés frenarla.
+						Syka Code, Claude Code, Cursor, Codex y los demás pueden grabar, cortar,
+						exportar y pasar tus videos a Studio. Se conecta una sola vez: si Syka
+						Recorder está cerrado, el agente lo abre solo. Siempre vas a ver la barra de
+						grabación y podés frenarla.
 					</DialogDescription>
 				</DialogHeader>
 				{status ? (
@@ -226,35 +257,24 @@ export function AgentConnectDialog({
 				) : (
 					<p className="text-sm text-muted">Buscando agentes en esta compu…</p>
 				)}
-				<div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-					<div className="flex flex-wrap gap-2">
-						<Button
-							variant="ghost"
-							size="sm"
-							disabled={!status}
-							onClick={() => void copy("command")}
-						>
-							<TextSwap
-								text={
-									copied === "command"
-										? "¡Copiado!"
-										: "Copiar comando de Claude Code"
-								}
-							/>
-						</Button>
-						<Button
-							variant="ghost"
-							size="sm"
-							disabled={!status}
-							onClick={() => void copy("json")}
-						>
-							<TextSwap
-								text={
-									copied === "json" ? "¡Copiado!" : "Copiar JSON para otro agente"
-								}
-							/>
-						</Button>
+				<div className="flex flex-col gap-2 rounded-xl border border-dashed border-separator px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+					<div className="min-w-0">
+						<p className="text-sm font-medium">¿Tu agente no está en la lista?</p>
+						<p className="text-xs text-muted">
+							Copiá este mensaje y pegalo en su chat: el agente lo conecta solo.
+						</p>
 					</div>
+					<Button
+						variant="secondary"
+						size="sm"
+						className="shrink-0"
+						disabled={!status}
+						onClick={() => void copyMessage()}
+					>
+						<TextSwap text={copied ? "¡Copiado!" : "Copiar mensaje para tu agente"} />
+					</Button>
+				</div>
+				<div className="flex justify-end pt-1">
 					<Button
 						disabled={connectable.length === 0}
 						onClick={() =>

@@ -1,4 +1,4 @@
-import { ipcMain } from "electron";
+import { clipboard, ipcMain } from "electron";
 import { applyMcpAgents, mcpAgentsStatus } from "../../mcp/agentInstall";
 import type { McpController } from "../../mcp/controller";
 
@@ -10,6 +10,12 @@ export function registerMcpHandlers(controller: McpController) {
 		return controller.setEnabled(enabled);
 	});
 	ipcMain.handle("mcp-agents-status", () => mcpAgentsStatus());
+	// The renderer's navigator.clipboard is refused by the permission handler, so copying goes through main.
+	ipcMain.handle("clipboard-write-text", (_event, text: unknown) => {
+		if (typeof text !== "string") return false;
+		clipboard.writeText(text);
+		return true;
+	});
 	ipcMain.handle("mcp-agents-apply", async (_event, request: unknown) => {
 		const { add, remove } = (request ?? {}) as { add?: unknown; remove?: unknown };
 		const ids = (value: unknown) =>

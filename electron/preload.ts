@@ -1107,6 +1107,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	getMcpServerStatus: () => ipcRenderer.invoke("mcp-server-status"),
 	setMcpServerEnabled: (enabled: boolean) => ipcRenderer.invoke("mcp-server-set-enabled", enabled),
 	getMcpAgents: () => ipcRenderer.invoke("mcp-agents-status"),
+	writeClipboardText: (text: string): Promise<boolean> => ipcRenderer.invoke("clipboard-write-text", text),
 	applyMcpAgents: (request: { add: string[]; remove: string[] }) => ipcRenderer.invoke("mcp-agents-apply", request),
 	onMcpBridgeRequest: (callback: (request: unknown) => void) => {
 		const listener = (_event: Electron.IpcRendererEvent, request: unknown) => callback(request);

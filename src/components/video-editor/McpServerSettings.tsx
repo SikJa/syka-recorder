@@ -43,7 +43,9 @@ export function McpServerSettings() {
 	};
 	const copy = async () => {
 		try {
-			await navigator.clipboard.writeText(status.url);
+			if (window.electronAPI?.writeClipboardText)
+				await window.electronAPI.writeClipboardText(status.url);
+			else await navigator.clipboard.writeText(status.url);
 			setCopied(true);
 			window.setTimeout(() => setCopied(false), 1500);
 		} catch {
