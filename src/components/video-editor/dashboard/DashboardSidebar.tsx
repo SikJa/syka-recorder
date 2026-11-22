@@ -1,9 +1,11 @@
 import { ChatCircle } from "@phosphor-icons/react";
+import { useState } from "react";
 import { AccountAvatar } from "@/components/ui/account-avatar";
 import { Button } from "@/components/ui/button";
 import { File, GearSix, House, Plus } from "@/components/ui/icons";
 import { SykaBrandIcon } from "@/components/ui/syka-brand-icon";
 import { useScopedT } from "@/contexts/I18nContext";
+import { AgentConnectDialog, AgentLogo } from "../AgentConnect";
 import { openExternalLink } from "../TutorialHelp";
 import { FolderRow } from "./FolderRow";
 import { RecordNewButton } from "./RecordNewButton";
@@ -41,6 +43,7 @@ export function DashboardSidebar({
 	| "accountLabel"
 >) {
 	const tc = useScopedT("common");
+	const [agentsOpen, setAgentsOpen] = useState(false);
 	return (
 		<>
 			<aside
@@ -78,7 +81,20 @@ export function DashboardSidebar({
 						/>
 						Raw
 					</Button>
+					{/* The agents (MCP) window, in plain sight from the start. */}
+					<Button
+						variant="ghost"
+						className={navClass(agentsOpen)}
+						onClick={() => setAgentsOpen(true)}
+						title="Conectá Syka Code, Claude Code, Cursor, Codex y otros agentes por MCP"
+					>
+						<span className="flex size-[18px] items-center justify-center">
+							<AgentLogo id="claude-code" className="size-[18px]" />
+						</span>
+						Agentes IA · MCP
+					</Button>
 				</nav>
+				<AgentConnectDialog open={agentsOpen} onOpenChange={setAgentsOpen} />
 				<div className="mb-2 mt-9 flex items-center justify-between pl-3">
 					<h2 className="text-[13px] font-semibold tracking-tight text-foreground/80">
 						Folders

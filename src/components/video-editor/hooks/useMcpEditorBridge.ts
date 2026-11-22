@@ -1,19 +1,19 @@
 import { useRef } from "react";
-import type { ExportMp4Args, EditorState } from "@/lib/mcpBridge/contract";
+import type { EditorState, ExportMp4Args } from "@/lib/mcpBridge/contract";
 import { useMcpBridge, waitFor } from "@/lib/mcpBridge/useMcpBridge";
-import type { ExportOutcome } from "../export/useExportRunner";
 import type { useEditorExportController } from "../export/useEditorExportController";
+import type { ExportOutcome } from "../export/useExportRunner";
 import type { useExportSession } from "../export/useExportSession";
+import { createMcpEditHandlers, type EditInput } from "../mcp/useMcpEditHandlers";
 import type { useEditorProjectController } from "../project/useEditorProjectController";
 import type { useProjectState } from "../state/useProjectState";
 
-type Input = {
+type Input = EditInput & {
 	project: ReturnType<typeof useProjectState>;
 	projectController: ReturnType<typeof useEditorProjectController>;
 	exportController: ReturnType<typeof useEditorExportController>;
 	exportSession: ReturnType<typeof useExportSession>;
 	isPreviewReady: boolean;
-	duration: number;
 };
 
 const READY_TIMEOUT_MS = 60_000;
@@ -38,7 +38,8 @@ export function useMcpEditorBridge(input: Input) {
 			videoSourcePath: project.videoSourcePath,
 			ready: Boolean(project.videoPath) && !project.loading && isPreviewReady && duration > 0,
 			loading: project.loading,
-			exporting: exportSession.isExporting || latest.current.exportController.sykaTransfer.busy,
+			exporting:
+				exportSession.isExporting || latest.current.exportController.sykaTransfer.busy,
 			durationSeconds: duration,
 			error: project.error,
 			hasUnsavedChanges: projectController.hasUnsavedChanges,
@@ -58,6 +59,8 @@ export function useMcpEditorBridge(input: Input) {
 	};
 
 	useMcpBridge({
+		// Reads latest.current on every call, so it can be built on every render.
+		...createMcpEditHandlers(latest, { state, whenReady, refuseWhileBusy }),
 		"editor.state": async () => state(),
 		"editor.open_project": async ({ path }) => {
 			refuseWhileBusy();
@@ -68,11 +71,15 @@ export function useMcpEditorBridge(input: Input) {
 				return state();
 			}
 			const opened =
-				await latest.current.projectController.openActions.handleOpenProjectFromLibrary(path);
+				await latest.current.projectController.openActions.handleOpenProjectFromLibrary(
+					path,
+				);
 			if (opened !== true)
 				throw new Error(latest.current.project.error || "Could not open the project.");
 			await waitFor(
-				() => samePath(latest.current.project.currentProjectPath, path) || Boolean(latest.current.project.error),
+				() =>
+					samePath(latest.current.project.currentProjectPath, path) ||
+					Boolean(latest.current.project.error),
 				READY_TIMEOUT_MS,
 				"The editor did not switch to the project.",
 			);
@@ -94,7 +101,10 @@ export function useMcpEditorBridge(input: Input) {
 					destination: "download",
 					outputPath: args.outputPath,
 					onProgress: (progress) =>
-						context.progress({ percentage: progress.percentage, message: progress.phase }),
+						context.progress({
+							percentage: progress.percentage,
+							message: progress.phase,
+						}),
 					onSettled: (result) => {
 						outcome = result;
 					},
@@ -124,7 +134,9 @@ export function useMcpEditorBridge(input: Input) {
 			);
 			const transfer = latest.current.exportController.sykaTransfer;
 			if (transfer.path) return { path: transfer.path };
-			throw new Error(transfer.error || "The transfer did not start: no destination folder was accepted.");
+			throw new Error(
+				transfer.error || "The transfer did not start: no destination folder was accepted.",
+			);
 		},
 		"editor.show_recording_hud": async () => {
 			refuseWhileBusy();

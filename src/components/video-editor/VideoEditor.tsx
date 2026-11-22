@@ -353,6 +353,14 @@ export default function VideoEditor() {
 		exportSession,
 		isPreviewReady,
 		duration,
+		appearance,
+		timeline,
+		editing,
+		timelineRef,
+		aspectRatio,
+		setAspectRatio,
+		currentTime,
+		handleShowCursorChange,
 	});
 	const previewAspectRatioValue = getAspectRatioValue(
 		aspectRatio,
