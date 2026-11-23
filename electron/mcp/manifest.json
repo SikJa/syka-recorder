@@ -1,0 +1,983 @@
+{
+	"instructions": "Syka Recorder records the screen and edits recordings. Call status first. To record: list_sources and select_source if needed, start_recording, then stop_recording (it returns the saved video). To deliver: open_project, then export_mp4 or transfer_to_studio. The app opens by itself when a tool needs it and closes again when the agent is done, unless the person is using it. The person sees everything happen in the app.",
+	"capabilities": {
+		"tools": {
+			"listChanged": true
+		}
+	},
+	"tools": [
+		{
+			"name": "status",
+			"title": "Recorder status",
+			"description": "Report Syka Recorder's state: app version, whether a recording is running, paused or finalizing, the selected capture source, the project open in the editor, the last recording saved and this MCP endpoint. Call it first, and after stop_recording if the new recording was not saved yet.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {},
+				"$schema": "http://json-schema.org/draft-07/schema#"
+			},
+			"annotations": {
+				"readOnlyHint": true
+			},
+			"execution": {
+				"taskSupport": "forbidden"
+			}
+		},
+		{
+			"name": "list_projects",
+			"title": "List projects",
+			"description": "List the .recordly projects in the library (the projects folder plus recently opened ones), newest first: name, absolute path, modification time, timeline duration in seconds when the project stores clips, whether it has a webcam track and whether it is the one open in the editor.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {},
+				"$schema": "http://json-schema.org/draft-07/schema#"
+			},
+			"annotations": {
+				"readOnlyHint": true
+			},
+			"execution": {
+				"taskSupport": "forbidden"
+			}
+		},
+		{
+			"name": "list_sources",
+			"title": "List capture sources",
+			"description": "List what can be recorded: every screen (id `display:<n>`, size, which is primary) and every open window (id `window:...`, app and title), plus the source selected now. Pass an id to select_source.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {},
+				"$schema": "http://json-schema.org/draft-07/schema#"
+			},
+			"annotations": {
+				"readOnlyHint": true
+			},
+			"execution": {
+				"taskSupport": "forbidden"
+			}
+		},
+		{
+			"name": "select_source",
+			"title": "Select capture source",
+			"description": "Choose the screen or window the next recording captures, by an id from list_sources. The recording bar shows the new choice, as if the person picked it. Refused while recording.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"id": {
+						"type": "string",
+						"minLength": 1,
+						"description": "A screen id (`display:<n>`) or window id (`window:...`) from list_sources."
+					}
+				},
+				"required": [
+					"id"
+				],
+				"$schema": "http://json-schema.org/draft-07/schema#"
+			},
+			"execution": {
+				"taskSupport": "forbidden"
+			}
+		},
+		{
+			"name": "open_project",
+			"title": "Open project",
+			"description": "Open a .recordly project in the editor window, opening the editor if needed, and wait until its preview is ready. Unsaved changes in the project already open are saved first, like opening a project from the library. Refused while recording.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"path": {
+						"type": "string",
+						"minLength": 1,
+						"description": "Absolute path of the .recordly project file."
+					}
+				},
+				"required": [
+					"path"
+				],
+				"$schema": "http://json-schema.org/draft-07/schema#"
+			},
+			"execution": {
+				"taskSupport": "forbidden"
+			}
+		},
+		{
+			"name": "start_recording",
+			"title": "Start recording",
+			"description": "Start a recording of the capture source currently selected in the recording bar, with its countdown. Optionally turn the microphone, system audio or webcam on or off first; those choices are saved, like flipping them in the bar. Fails if no source is selected (see list_sources and select_source) or a recording is already running. The person sees the recording bar and can stop it themselves.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"microphone": {
+						"description": "Record the microphone.",
+						"type": "boolean"
+					},
+					"systemAudio": {
+						"description": "Record the computer's sound.",
+						"type": "boolean"
+					},
+					"webcam": {
+						"description": "Record the webcam.",
+						"type": "boolean"
+					}
+				},
+				"$schema": "http://json-schema.org/draft-07/schema#"
+			},
+			"execution": {
+				"taskSupport": "forbidden"
+			}
+		},
+		{
+			"name": "stop_recording",
+			"title": "Stop recording",
+			"description": "Stop the running recording, wait until the take is saved and opened in the editor, and return the recording's video path (and webcam path). A fresh take has no .recordly project until the editor saves it. Fails when nothing is recording.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {},
+				"$schema": "http://json-schema.org/draft-07/schema#"
+			},
+			"execution": {
+				"taskSupport": "forbidden"
+			}
+		},
+		{
+			"name": "pause_recording",
+			"title": "Pause recording",
+			"description": "Pause the running recording. Fails when nothing is recording or it is already paused.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {},
+				"$schema": "http://json-schema.org/draft-07/schema#"
+			},
+			"execution": {
+				"taskSupport": "forbidden"
+			}
+		},
+		{
+			"name": "resume_recording",
+			"title": "Resume recording",
+			"description": "Resume a paused recording. Fails when the recording is not paused.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {},
+				"$schema": "http://json-schema.org/draft-07/schema#"
+			},
+			"execution": {
+				"taskSupport": "forbidden"
+			}
+		},
+		{
+			"name": "restart_recording",
+			"title": "Restart recording",
+			"description": "Discard the running take and start a new one right away with the same source and devices (the recording bar's \"Volver a grabar\"). The discarded take is not kept. Fails when nothing is recording.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {},
+				"$schema": "http://json-schema.org/draft-07/schema#"
+			},
+			"annotations": {
+				"destructiveHint": true
+			},
+			"execution": {
+				"taskSupport": "forbidden"
+			}
+		},
+		{
+			"name": "export_mp4",
+			"title": "Export MP4",
+			"description": "Export the project open in the editor (or projectPath, opened first) to an MP4 file with the editor's own export pipeline, the same as its Export button: background, zooms, cursor, webcam, cuts and audio included. Sends progress notifications when the client asks for them. Returns the file's path, size, duration and dimensions. An existing file at outputPath is replaced.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"outputPath": {
+						"type": "string",
+						"minLength": 1,
+						"description": "Absolute path of the .mp4 file to write."
+					},
+					"quality": {
+						"default": "good",
+						"description": "Output size, relative to the composed frame at the recording's size: medium (60%), good (75%), high (90%), source (100%) or double (200% when the encoder allows it).",
+						"type": "string",
+						"enum": [
+							"medium",
+							"good",
+							"high",
+							"source",
+							"double"
+						]
+					},
+					"fps": {
+						"default": 30,
+						"description": "Frames per second: 24, 30 or 60.",
+						"anyOf": [
+							{
+								"type": "number",
+								"const": 24
+							},
+							{
+								"type": "number",
+								"const": 30
+							},
+							{
+								"type": "number",
+								"const": 60
+							}
+						]
+					},
+					"encodingMode": {
+						"default": "balanced",
+						"description": "Encoder preset: fast, balanced or quality.",
+						"type": "string",
+						"enum": [
+							"fast",
+							"balanced",
+							"quality"
+						]
+					},
+					"projectPath": {
+						"description": "Absolute path of a .recordly project to open and export instead of the open one.",
+						"type": "string"
+					}
+				},
+				"required": [
+					"outputPath"
+				],
+				"$schema": "http://json-schema.org/draft-07/schema#"
+			},
+			"execution": {
+				"taskSupport": "forbidden"
+			}
+		},
+		{
+			"name": "transfer_to_studio",
+			"title": "Transfer to Syka Studio",
+			"description": "Run \"Editar en Syka\" on the project open in the editor (or projectPath, opened first): render the screen video with its cursor and save a native Syka Studio package inside destinationFolder, using the editor's export quality settings. With open: true it then opens the package in Syka Studio. Returns the package folder.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"destinationFolder": {
+						"type": "string",
+						"minLength": 1,
+						"description": "Absolute path of the folder that will contain the package; created if missing."
+					},
+					"open": {
+						"default": false,
+						"description": "Open the package in Syka Studio afterwards.",
+						"type": "boolean"
+					},
+					"projectPath": {
+						"description": "Absolute path of a .recordly project to open and transfer instead of the open one.",
+						"type": "string"
+					}
+				},
+				"required": [
+					"destinationFolder"
+				],
+				"$schema": "http://json-schema.org/draft-07/schema#"
+			},
+			"execution": {
+				"taskSupport": "forbidden"
+			}
+		},
+		{
+			"name": "get_edit_state",
+			"title": "Read the edit",
+			"description": "Everything about the project open in the editor (or projectPath): every setting (scene, frame, zoom motion, cursor, camera), the clips after cuts, zooms, layers, audio, the playhead and the duration. Times are seconds on the edited timeline. Read it before editing to get ids and current values.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"projectPath": {
+						"description": "Absolute path of a .recordly project to open first instead of the open one.",
+						"type": "string"
+					}
+				},
+				"$schema": "http://json-schema.org/draft-07/schema#"
+			},
+			"annotations": {
+				"readOnlyHint": true
+			},
+			"execution": {
+				"taskSupport": "forbidden"
+			}
+		},
+		{
+			"name": "update_settings",
+			"title": "Change editor settings",
+			"description": "Change any setting of the open project, like the editor's side panels. Send only what changes; values are clamped to the panel's ranges and a value that does not fit fails the whole call without changing anything. Scene: wallpaper, backgroundBlur, shadowIntensity, borderRadius, padding, verticalFraming, removeBackground. Frame: aspectRatio (16:9, 9:16, 1:1, 4:5…) and crop (Recortar video). Zoom motion, cursor and camera (webcam) settings as listed. Returns the new state.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"wallpaper": {
+						"description": "Background: a hex color (#101014), a CSS gradient, or the absolute path of an image or video file.",
+						"type": "string"
+					},
+					"backgroundBlur": {
+						"description": "Background blur, 0–8.",
+						"type": "number"
+					},
+					"shadowIntensity": {
+						"description": "Shadow under the recording, 0–1.",
+						"type": "number"
+					},
+					"borderRadius": {
+						"description": "Corner radius of the recording, percent 0–50.",
+						"type": "number"
+					},
+					"padding": {
+						"description": "Space around the recording: one number for every side, or each side. Top/bottom 0–250, left/right 0–100.",
+						"anyOf": [
+							{
+								"type": "number"
+							},
+							{
+								"type": "object",
+								"properties": {
+									"top": {
+										"type": "number"
+									},
+									"bottom": {
+										"type": "number"
+									},
+									"left": {
+										"type": "number"
+									},
+									"right": {
+										"type": "number"
+									}
+								}
+							}
+						]
+					},
+					"verticalFraming": {
+						"description": "In vertical formats: follow fills the frame and follows the cursor; fit shows the whole screen.",
+						"type": "string",
+						"enum": [
+							"follow",
+							"fit"
+						]
+					},
+					"removeBackground": {
+						"description": "true shows the recording alone, at its own shape (no background, no padding).",
+						"type": "boolean"
+					},
+					"aspectRatio": {
+						"description": "Output shape: native, 16:9, 9:16, 1:1, 4:3, 4:5, 16:10, 10:16 or any W:H.",
+						"type": "string"
+					},
+					"crop": {
+						"description": "Part of the recording to keep (Recortar video), as shares 0–1 of its width and height. Full frame is x 0, y 0, width 1, height 1.",
+						"type": "object",
+						"properties": {
+							"x": {
+								"type": "number"
+							},
+							"y": {
+								"type": "number"
+							},
+							"width": {
+								"type": "number"
+							},
+							"height": {
+								"type": "number"
+							}
+						}
+					},
+					"motionPreset": {
+						"description": "Apply a motion preset to zoom and cursor movement.",
+						"type": "string",
+						"enum": [
+							"focused",
+							"smooth"
+						]
+					},
+					"connectZooms": {
+						"description": "Glide from one zoom to the next instead of zooming out in between.",
+						"type": "boolean"
+					},
+					"zoomInDurationMs": {
+						"description": "Zoom-in duration, 60–4000 ms.",
+						"type": "number"
+					},
+					"zoomOutDurationMs": {
+						"description": "Zoom-out duration, 60–4000 ms.",
+						"type": "number"
+					},
+					"zoomInOverlapMs": {
+						"description": "How early the zoom-in starts, 0–4000 ms.",
+						"type": "number"
+					},
+					"connectedZoomGapMs": {
+						"description": "Largest gap still connected, 0–5000 ms.",
+						"type": "number"
+					},
+					"connectedZoomDurationMs": {
+						"description": "Duration of a connected move, 60–4000 ms.",
+						"type": "number"
+					},
+					"zoomInEasing": {
+						"type": "string",
+						"enum": [
+							"recordly",
+							"glide",
+							"smooth",
+							"snappy",
+							"linear"
+						]
+					},
+					"zoomOutEasing": {
+						"type": "string",
+						"enum": [
+							"recordly",
+							"glide",
+							"smooth",
+							"snappy",
+							"linear"
+						]
+					},
+					"connectedZoomEasing": {
+						"type": "string",
+						"enum": [
+							"recordly",
+							"glide",
+							"smooth",
+							"snappy",
+							"linear"
+						]
+					},
+					"zoomMotionBlur": {
+						"description": "Motion blur while zooming, 0–2.",
+						"type": "number"
+					},
+					"zoomSmoothness": {
+						"description": "Zoom smoothness, 0–1.",
+						"type": "number"
+					},
+					"zoomClassicMode": {
+						"type": "boolean"
+					},
+					"cameraSpringStiffnessMultiplier": {
+						"description": "0.25–3.",
+						"type": "number"
+					},
+					"cameraSpringDampingMultiplier": {
+						"description": "0.25–3.",
+						"type": "number"
+					},
+					"cameraSpringMassMultiplier": {
+						"description": "0.25–3.",
+						"type": "number"
+					},
+					"autoApplyFreshRecordingAutoZooms": {
+						"description": "Add automatic zooms to new recordings.",
+						"type": "boolean"
+					},
+					"showCursor": {
+						"type": "boolean"
+					},
+					"loopCursor": {
+						"type": "boolean"
+					},
+					"cursorStyle": {
+						"type": "string",
+						"enum": [
+							"figma",
+							"macos",
+							"tahoe",
+							"tahoe-inverted",
+							"windows11",
+							"dot"
+						]
+					},
+					"cursorSize": {
+						"description": "0.5–10.",
+						"type": "number"
+					},
+					"cursorSmoothing": {
+						"description": "0–2.",
+						"type": "number"
+					},
+					"cursorSpringStiffnessMultiplier": {
+						"description": "0.25–3.",
+						"type": "number"
+					},
+					"cursorSpringDampingMultiplier": {
+						"description": "0.25–3.",
+						"type": "number"
+					},
+					"cursorSpringMassMultiplier": {
+						"description": "0.25–3.",
+						"type": "number"
+					},
+					"cursorMotionBlur": {
+						"description": "0–2.",
+						"type": "number"
+					},
+					"cursorClickEffect": {
+						"type": "string",
+						"enum": [
+							"none",
+							"spotlight",
+							"ripple",
+							"echo"
+						]
+					},
+					"cursorClickEffectColor": {
+						"description": "Hex color like #2563EB.",
+						"type": "string"
+					},
+					"cursorClickEffectScale": {
+						"description": "0.5–2.",
+						"type": "number"
+					},
+					"cursorClickEffectOpacity": {
+						"description": "0–1.",
+						"type": "number"
+					},
+					"cursorClickEffectDurationMs": {
+						"description": "100–3000 ms.",
+						"type": "number"
+					},
+					"cursorClickBounce": {
+						"description": "0–5.",
+						"type": "number"
+					},
+					"cursorClickBounceDuration": {
+						"description": "50–2000 ms.",
+						"type": "number"
+					},
+					"cursorSway": {
+						"description": "0–2.",
+						"type": "number"
+					},
+					"webcam": {
+						"description": "Camera bubble (only when the project has camera footage).",
+						"type": "object",
+						"properties": {
+							"enabled": {
+								"type": "boolean"
+							},
+							"mirror": {
+								"type": "boolean"
+							},
+							"position": {
+								"type": "string",
+								"enum": [
+									"top-left",
+									"top-center",
+									"top-right",
+									"center-left",
+									"center",
+									"center-right",
+									"bottom-left",
+									"bottom-center",
+									"bottom-right"
+								]
+							},
+							"positionX": {
+								"description": "Custom position, 0–1.",
+								"type": "number"
+							},
+							"positionY": {
+								"description": "Custom position, 0–1.",
+								"type": "number"
+							},
+							"size": {
+								"description": "10–100.",
+								"type": "number"
+							},
+							"reactToZoom": {
+								"type": "boolean"
+							},
+							"roundness": {
+								"description": "0 square to 100 round.",
+								"type": "number"
+							},
+							"shadow": {
+								"description": "0–1.",
+								"type": "number"
+							},
+							"margin": {
+								"type": "number"
+							},
+							"timeOffsetMs": {
+								"description": "Shift the camera against the screen, ms.",
+								"type": "number"
+							}
+						}
+					},
+					"projectPath": {
+						"description": "Absolute path of a .recordly project to open first instead of the open one.",
+						"type": "string"
+					}
+				},
+				"$schema": "http://json-schema.org/draft-07/schema#"
+			},
+			"execution": {
+				"taskSupport": "forbidden"
+			}
+		},
+		{
+			"name": "edit_zoom",
+			"title": "Add or change a zoom",
+			"description": "Zooms on the timeline. add: a zoom from startSeconds to endSeconds (depth and focus optional). update: change a zoom's times (to lengthen or move it), depth, focus or mode by id. delete: remove it by id. suggest: let the editor add zooms where the cursor works, like its magic button. Depth 1–6 is the zoom scale 1.25×, 1.5×, 1.8×, 2.2×, 3.5×, 5×. Focus is the point zoomed into, 0–1 across and down; mode auto follows the cursor, manual stays on the focus.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"action": {
+						"type": "string",
+						"enum": [
+							"add",
+							"update",
+							"delete",
+							"suggest"
+						]
+					},
+					"id": {
+						"description": "The zoom's id, for update and delete.",
+						"type": "string"
+					},
+					"startSeconds": {
+						"description": "Start, in seconds on the edited timeline.",
+						"type": "number",
+						"minimum": 0
+					},
+					"endSeconds": {
+						"description": "End, in seconds on the edited timeline.",
+						"type": "number",
+						"minimum": 0
+					},
+					"depth": {
+						"type": "integer",
+						"minimum": 1,
+						"maximum": 6
+					},
+					"focusX": {
+						"type": "number",
+						"minimum": 0,
+						"maximum": 1
+					},
+					"focusY": {
+						"type": "number",
+						"minimum": 0,
+						"maximum": 1
+					},
+					"mode": {
+						"type": "string",
+						"enum": [
+							"auto",
+							"manual"
+						]
+					},
+					"projectPath": {
+						"description": "Absolute path of a .recordly project to open first instead of the open one.",
+						"type": "string"
+					}
+				},
+				"required": [
+					"action"
+				],
+				"$schema": "http://json-schema.org/draft-07/schema#"
+			},
+			"execution": {
+				"taskSupport": "forbidden"
+			}
+		},
+		{
+			"name": "edit_clip",
+			"title": "Cut, trim or speed up the video",
+			"description": "The video's clips on the timeline. split: cut the clip at atSeconds in two. cut: remove startSeconds–endSeconds; what comes after moves back. update: change a clip's start/end (trim or lengthen it), speed (0.1–16) or muted, by id. delete: remove a clip by id. Read the clip ids with get_edit_state.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"action": {
+						"type": "string",
+						"enum": [
+							"split",
+							"cut",
+							"update",
+							"delete"
+						]
+					},
+					"id": {
+						"type": "string"
+					},
+					"atSeconds": {
+						"description": "Where to split, in seconds on the edited timeline.",
+						"type": "number",
+						"minimum": 0
+					},
+					"startSeconds": {
+						"description": "Start, in seconds on the edited timeline.",
+						"type": "number",
+						"minimum": 0
+					},
+					"endSeconds": {
+						"description": "End, in seconds on the edited timeline.",
+						"type": "number",
+						"minimum": 0
+					},
+					"speed": {
+						"type": "number",
+						"minimum": 0.1,
+						"maximum": 16
+					},
+					"muted": {
+						"type": "boolean"
+					},
+					"projectPath": {
+						"description": "Absolute path of a .recordly project to open first instead of the open one.",
+						"type": "string"
+					}
+				},
+				"required": [
+					"action"
+				],
+				"$schema": "http://json-schema.org/draft-07/schema#"
+			},
+			"execution": {
+				"taskSupport": "forbidden"
+			}
+		},
+		{
+			"name": "edit_layer",
+			"title": "Add or change a layer",
+			"description": "Layers over the video (Agregar capa): text, image, blur (hides what is under it) or figure (arrow). add needs startSeconds and endSeconds; update and delete need the id. Position x/y is the layer's top-left corner and width/height its size, all in percent of the frame (0–100): x 20, y 5, width 60, height 12 is a centered banner at the top. Layers zoom with the scene. Text styling: color, backgroundColor, fontSize (default 32; 8–200), fontWeight, textAlign.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"action": {
+						"type": "string",
+						"enum": [
+							"add",
+							"update",
+							"delete"
+						]
+					},
+					"id": {
+						"type": "string"
+					},
+					"type": {
+						"type": "string",
+						"enum": [
+							"text",
+							"image",
+							"blur",
+							"figure"
+						]
+					},
+					"startSeconds": {
+						"description": "Start, in seconds on the edited timeline.",
+						"type": "number",
+						"minimum": 0
+					},
+					"endSeconds": {
+						"description": "End, in seconds on the edited timeline.",
+						"type": "number",
+						"minimum": 0
+					},
+					"text": {
+						"type": "string"
+					},
+					"imagePath": {
+						"description": "Absolute path of a .png, .jpg, .webp or .gif, for image layers.",
+						"type": "string"
+					},
+					"x": {
+						"type": "number",
+						"minimum": 0,
+						"maximum": 100
+					},
+					"y": {
+						"type": "number",
+						"minimum": 0,
+						"maximum": 100
+					},
+					"width": {
+						"type": "number",
+						"minimum": 1,
+						"maximum": 100
+					},
+					"height": {
+						"type": "number",
+						"minimum": 1,
+						"maximum": 100
+					},
+					"track": {
+						"description": "Timeline row for the layer.",
+						"type": "integer",
+						"minimum": 0,
+						"maximum": 9007199254740991
+					},
+					"color": {
+						"type": "string"
+					},
+					"backgroundColor": {
+						"type": "string"
+					},
+					"fontSize": {
+						"type": "number"
+					},
+					"fontWeight": {
+						"type": "string",
+						"enum": [
+							"normal",
+							"bold"
+						]
+					},
+					"textAlign": {
+						"type": "string",
+						"enum": [
+							"left",
+							"center",
+							"right"
+						]
+					},
+					"blurIntensity": {
+						"type": "number",
+						"minimum": 1,
+						"maximum": 100
+					},
+					"projectPath": {
+						"description": "Absolute path of a .recordly project to open first instead of the open one.",
+						"type": "string"
+					}
+				},
+				"required": [
+					"action"
+				],
+				"$schema": "http://json-schema.org/draft-07/schema#"
+			},
+			"execution": {
+				"taskSupport": "forbidden"
+			}
+		},
+		{
+			"name": "edit_audio",
+			"title": "Add or change audio",
+			"description": "Extra audio tracks (music, voice-over). add: an audio file from startSeconds (default 0) to endSeconds (default the end). update: times or volume (0–1) by id. delete: by id.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"action": {
+						"type": "string",
+						"enum": [
+							"add",
+							"update",
+							"delete"
+						]
+					},
+					"id": {
+						"type": "string"
+					},
+					"path": {
+						"description": "Absolute path of the audio file, for add.",
+						"type": "string"
+					},
+					"startSeconds": {
+						"description": "Start, in seconds on the edited timeline.",
+						"type": "number",
+						"minimum": 0
+					},
+					"endSeconds": {
+						"description": "End, in seconds on the edited timeline.",
+						"type": "number",
+						"minimum": 0
+					},
+					"volume": {
+						"type": "number",
+						"minimum": 0,
+						"maximum": 1
+					},
+					"projectPath": {
+						"description": "Absolute path of a .recordly project to open first instead of the open one.",
+						"type": "string"
+					}
+				},
+				"required": [
+					"action"
+				],
+				"$schema": "http://json-schema.org/draft-07/schema#"
+			},
+			"execution": {
+				"taskSupport": "forbidden"
+			}
+		},
+		{
+			"name": "move_playhead",
+			"title": "Move the playhead",
+			"description": "Move the editor's playhead to seconds (pausing there), and/or play: true to play from it or play: false to pause.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"seconds": {
+						"type": "number",
+						"minimum": 0
+					},
+					"play": {
+						"type": "boolean"
+					},
+					"projectPath": {
+						"description": "Absolute path of a .recordly project to open first instead of the open one.",
+						"type": "string"
+					}
+				},
+				"$schema": "http://json-schema.org/draft-07/schema#"
+			},
+			"execution": {
+				"taskSupport": "forbidden"
+			}
+		},
+		{
+			"name": "edit_history",
+			"title": "Undo, redo or save",
+			"description": "undo or redo the last timeline change (zooms, cuts, layers, audio), or save the project now. The editor also saves on its own a moment after each change.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"action": {
+						"type": "string",
+						"enum": [
+							"undo",
+							"redo",
+							"save"
+						]
+					},
+					"projectPath": {
+						"description": "Absolute path of a .recordly project to open first instead of the open one.",
+						"type": "string"
+					}
+				},
+				"required": [
+					"action"
+				],
+				"$schema": "http://json-schema.org/draft-07/schema#"
+			},
+			"execution": {
+				"taskSupport": "forbidden"
+			}
+		},
+		{
+			"name": "preview_frame",
+			"title": "See a frame",
+			"description": "An image of the editor's preview at seconds (or where the playhead is), with every setting applied: background, corners, padding, zooms, cursor, camera and layers, as the export will look. Use it to check an edit or to show the person the result; the raw recording file has none of that. Also saved as a PNG; its path is in the result.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"seconds": {
+						"description": "Time on the edited timeline, in seconds.",
+						"type": "number",
+						"minimum": 0
+					},
+					"projectPath": {
+						"description": "Absolute path of a .recordly project to open first instead of the open one.",
+						"type": "string"
+					}
+				},
+				"$schema": "http://json-schema.org/draft-07/schema#"
+			},
+			"annotations": {
+				"readOnlyHint": true
+			},
+			"execution": {
+				"taskSupport": "forbidden"
+			}
+		}
+	]
+}

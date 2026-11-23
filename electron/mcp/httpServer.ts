@@ -15,6 +15,15 @@ export type McpHttpServerOptions = {
 	path: string;
 	/** A fresh MCP server with every tool registered, one per session. */
 	createSession(): McpServer;
+	/** Told about calls and agents coming and going, so an app an agent opened can close again. */
+	activity?: McpActivity;
+};
+
+export type McpActivity = {
+	requestStarted(): void;
+	requestEnded(): void;
+	sessionOpened(id: string): void;
+	sessionClosed(id: string): void;
 };
 
 type Session = { transport: StreamableHTTPServerTransport; server: McpServer };
@@ -79,6 +88,12 @@ export class McpHttpServer {
 			res.writeHead(404, { "content-type": "text/plain" }).end("Not found");
 			return;
 		}
+		// Each POST is one message from an agent; a tool call keeps it open until it answers.
+		if (req.method === "POST" && this.options.activity) {
+			const activity = this.options.activity;
+			activity.requestStarted();
+			res.once("close", () => activity.requestEnded());
+		}
 		try {
 			const id = header(req, SESSION_HEADER);
 			const existing = id === undefined ? undefined : this.sessions.get(id);
@@ -112,14 +127,18 @@ export class McpHttpServer {
 			sessionIdGenerator: () => randomUUID(),
 			onsessioninitialized: (id) => {
 				this.sessions.set(id, session);
+				this.options.activity?.sessionOpened(id);
 			},
 			onsessionclosed: (id) => {
 				this.sessions.delete(id);
+				this.options.activity?.sessionClosed(id);
 			},
 		});
 		const session: Session = { transport, server };
 		transport.onclose = () => {
-			if (transport.sessionId !== undefined) this.sessions.delete(transport.sessionId);
+			if (transport.sessionId === undefined) return;
+			this.sessions.delete(transport.sessionId);
+			this.options.activity?.sessionClosed(transport.sessionId);
 		};
 		void server.connect(transport);
 		return session;

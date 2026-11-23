@@ -1,13 +1,14 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { type BrowserWindow, ipcMain, type IpcMainEvent, type WebContents } from "electron";
-import { readAppSetting, writeAppSetting } from "../appSettingsStore";
+import { type BrowserWindow, type IpcMainEvent, ipcMain, type WebContents } from "electron";
 import {
 	MCP_BRIDGE_READY,
 	MCP_BRIDGE_REPLY,
 	type McpServerStatus,
 } from "../../src/lib/mcpBridge/contract";
-import { McpHttpServer } from "./httpServer";
+import { readAppSetting, writeAppSetting } from "../appSettingsStore";
+import { type McpActivity, McpHttpServer } from "./httpServer";
 import { RendererBridge } from "./rendererBridge";
+import { INSTRUCTIONS, SERVER_NAME, SERVER_TITLE } from "./serverInfo";
 import {
 	isMcpEnabled,
 	MCP_ENABLED_SETTING,
@@ -23,10 +24,9 @@ export type McpControllerDeps = {
 	hudWindow(): BrowserWindow | null;
 	editorWindow(): BrowserWindow | null;
 	openEditor(): BrowserWindow | null;
+	/** Calls and agents coming and going (see AgentLifetime). */
+	activity?: McpActivity;
 };
-
-const INSTRUCTIONS =
-	"Syka Recorder records the screen and edits recordings. Call status first. To record: list_sources and select_source if needed, start_recording, then stop_recording (it returns the saved video). To deliver: open_project, then export_mp4 or transfer_to_studio. The person sees everything happen in the app.";
 
 /**
  * Owns the in-app MCP server: the HTTP endpoint, the bridge to the recorder
@@ -61,6 +61,7 @@ export class McpController {
 			port,
 			path: MCP_PATH,
 			createSession: () => this.createSession(),
+			...(deps.activity ? { activity: deps.activity } : {}),
 		});
 	}
 
@@ -124,7 +125,7 @@ export class McpController {
 
 	private createSession(): McpServer {
 		const server = new McpServer(
-			{ name: "syka-recorder", title: "Syka Recorder", version: this.deps.version },
+			{ name: SERVER_NAME, title: SERVER_TITLE, version: this.deps.version },
 			{ instructions: INSTRUCTIONS },
 		);
 		this.tools.register(server);

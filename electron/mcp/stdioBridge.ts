@@ -1,20 +1,28 @@
 // What an agent runs to reach Syka Recorder: the app's own executable in Node
-// mode (ELECTRON_RUN_AS_NODE=1) with this script, speaking MCP over stdio. It
-// forwards each message to the app's loopback HTTP endpoint and, when the app
-// is closed, opens it first. So an agent's config needs no URL, and nobody has
-// to keep a port up by hand. Self-contained (no SDK): it is built on its own
-// into dist-electron/mcp-stdio.cjs and runs outside the app.
+// mode (ELECTRON_RUN_AS_NODE=1) with this script, speaking MCP over stdio.
 //
-// Agents start their MCP servers with every new chat and only ask for the tool
-// list. With the app closed, the bridge answers that handshake from a cache of
-// the last one the app gave, and opens Syka Recorder only for a real call.
+// Agents start every MCP server they know with each new chat, so the bridge
+// must not need the app to say hello. It carries the server's description and
+// tool list (manifest.json, written from the real tools at build time) and
+// answers the whole handshake by itself. Only a tool call reaches the app: the
+// bridge opens it then if it is closed, and forwards the call to its loopback
+// HTTP endpoint. An app opened that way closes itself once the agents are done
+// (see agentLifetime.ts); the next call opens it again.
 
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { DEFAULT_MCP_PORT, MCP_LAUNCH_FLAG, MCP_PORT_ENV, mcpEndpointUrl } from "./settings";
+import manifest from "./manifest.json";
+import { SERVER_NAME, SERVER_TITLE } from "./serverInfo";
+import {
+	DEFAULT_MCP_PORT,
+	MCP_HOST,
+	MCP_LAUNCH_FLAG,
+	MCP_PORT_ENV,
+	mcpEndpointUrl,
+} from "./settings";
 
 type JsonRpcId = string | number;
 type JsonRpcMessage = {
@@ -26,23 +34,35 @@ type JsonRpcMessage = {
 	error?: unknown;
 };
 
+/** What the bridge says about the server without asking the app. */
+export type BridgeManifest = {
+	instructions: string;
+	capabilities: Record<string, unknown>;
+	tools: unknown[];
+};
+
 const SESSION_HEADER = "mcp-session-id";
 const VERSION_HEADER = "mcp-protocol-version";
+const LATEST_PROTOCOL_VERSION = "2025-06-18";
 /** How long a closed app gets to open and start listening. */
 const LAUNCH_TIMEOUT_MS = 45_000;
 
-/** What the app answered to `initialize` and `tools/list`: enough to greet an agent without it. */
-export type BridgeCache = { initialize: Record<string, unknown>; tools: Record<string, unknown> };
-
-/** The handshake the app answers without anything open: served from the cache while it is closed. */
-const HANDSHAKE = new Set(["initialize", "notifications/initialized", "tools/list", "ping"]);
+/** Lists the app has nothing in: answered here so they never open it. */
+const EMPTY_LISTS: Record<string, Record<string, unknown[]>> = {
+	"resources/list": { resources: [] },
+	"resources/templates/list": { resourceTemplates: [] },
+	"prompts/list": { prompts: [] },
+};
 
 export type BridgeOptions = {
 	url: string;
-	/** Opens Syka Recorder; called once, only when nothing answers at `url` and a real call needs it. */
+	manifest: BridgeManifest;
+	/** The app's version, shown to agents as the server version. */
+	version: string;
+	/** Opens Syka Recorder; called only when a tool call needs it and nothing is listening. */
 	launch(): void;
-	/** The last handshake the app gave; without it the first chat opens the app once to learn it. */
-	cache?: { read(): BridgeCache | null; write(cache: BridgeCache): void };
+	/** Whether something listens on the app's port. A busy app that answers slowly still counts. */
+	probe(): Promise<boolean>;
 	write(line: string): void;
 	log(message: string): void;
 	fetch?: typeof fetch;
@@ -68,19 +88,18 @@ export function parseReply(contentType: string, body: string): JsonRpcMessage[] 
 	return [JSON.parse(body)].flat();
 }
 
+/** The app stopped listening (it closed itself, or crashed) while we held a session. */
+class AppGone extends Error {}
+
 export class McpStdioBridge {
 	private readonly options: BridgeOptions;
 	private readonly fetch: typeof fetch;
 	private readonly sleep: (ms: number) => Promise<void>;
-	private ready: Promise<boolean> | null = null;
-	private session: string | null = null;
-	private protocolVersion: string | null = null;
-	/** Replayed when the app restarts and forgets our session. */
+	/** The agent's own initialize, replayed to the app whenever a session has to be opened. */
 	private initialize: JsonRpcMessage | null = null;
-	/** The handshake was answered from the cache: the app gets the agent's initialize before the first real call. */
-	private servedLocally = false;
-	/** What the app answered this time, to refresh the cache once both parts arrive. */
-	private fresh: Partial<BridgeCache> = {};
+	private protocolVersion: string | null = null;
+	private session: string | null = null;
+	private connecting: Promise<void> | null = null;
 
 	constructor(options: BridgeOptions) {
 		this.options = options;
@@ -102,20 +121,14 @@ export class McpStdioBridge {
 			});
 			return;
 		}
-		if (message.method === "initialize") this.initialize = message;
 		try {
-			if (await this.answerLocally(message)) return;
-			if (!(await this.ensureApp())) {
-				throw new Error(
-					"Syka Recorder no respondió. Abrilo y fijate que «Agentes de IA» esté activado en Ajustes.",
-				);
+			if (this.answerLocally(message)) return;
+			if (message.id === undefined) {
+				// A notification (cancelled, progress…): only the app's session cares, and only if there is one.
+				if (this.session !== null) await this.forward(message).catch(() => undefined);
+				return;
 			}
-			// The handshake came from the cache: the app has not met this agent yet.
-			if (this.servedLocally && this.session === null && message.method !== "initialize") {
-				this.servedLocally = false;
-				await this.reinitialize();
-			}
-			await this.forward(message, true);
+			await this.call(message);
 		} catch (error) {
 			if (message.id === undefined) {
 				this.options.log(`[syka-recorder-mcp] ${String(error)}`);
@@ -132,106 +145,144 @@ export class McpStdioBridge {
 		}
 	}
 
+	/** The agent hung up: tell the app this session is over, so an app it opened can close. */
+	async close(): Promise<void> {
+		const session = this.session;
+		this.session = null;
+		if (session === null) return;
+		const headers: Record<string, string> = { [SESSION_HEADER]: session };
+		if (this.protocolVersion) headers[VERSION_HEADER] = this.protocolVersion;
+		try {
+			const response = await this.fetch(this.options.url, {
+				method: "DELETE",
+				headers,
+				signal: AbortSignal.timeout(1_500),
+			});
+			await response.body?.cancel();
+		} catch {
+			// The app is gone already; nothing to tell.
+		}
+	}
+
 	/**
-	 * The handshake from the cache while the app is closed, so a new chat does not open it.
-	 * True when the message was answered here.
+	 * Everything except a tool call, answered here from the manifest, so a new chat
+	 * never touches the app. True when the message was handled.
 	 */
-	private async answerLocally(message: JsonRpcMessage): Promise<boolean> {
-		const method = message.method;
-		if (method === undefined || !HANDSHAKE.has(method) || this.session !== null) return false;
-		const cache = this.options.cache?.read() ?? null;
-		if (cache === null) return false;
-		// Always from the cache, also with the app open: asking it first meant a slow or busy app
-		// looked closed and got "opened" again, which brought its window to the front.
-		this.servedLocally = true;
-		if (method === "notifications/initialized") return true;
-		if (message.id === undefined) return true;
+	private answerLocally(message: JsonRpcMessage): boolean {
+		const { method, id } = message;
+		if (method === undefined) return id === undefined;
 		if (method === "initialize") {
+			this.initialize = message;
 			const requested = (message.params as { protocolVersion?: unknown } | undefined)
 				?.protocolVersion;
-			const version =
-				typeof requested === "string" ? requested : cache.initialize.protocolVersion;
-			if (typeof version === "string") this.protocolVersion = version;
+			const version = typeof requested === "string" ? requested : LATEST_PROTOCOL_VERSION;
+			this.protocolVersion = version;
+			if (id !== undefined)
+				this.reply({
+					jsonrpc: "2.0",
+					id,
+					result: {
+						protocolVersion: version,
+						capabilities: this.options.manifest.capabilities,
+						serverInfo: {
+							name: SERVER_NAME,
+							title: SERVER_TITLE,
+							version: this.options.version,
+						},
+						instructions: this.options.manifest.instructions,
+					},
+				});
+			return true;
+		}
+		if (method === "notifications/initialized") return true;
+		if (id === undefined) return false;
+		if (method === "ping") {
+			this.reply({ jsonrpc: "2.0", id, result: {} });
+			return true;
+		}
+		if (method === "tools/list") {
+			this.reply({ jsonrpc: "2.0", id, result: { tools: this.options.manifest.tools } });
+			return true;
+		}
+		const empty = EMPTY_LISTS[method];
+		if (empty) {
+			this.reply({ jsonrpc: "2.0", id, result: empty });
+			return true;
+		}
+		if (method !== "tools/call" && this.session === null) {
 			this.reply({
 				jsonrpc: "2.0",
-				id: message.id,
-				result: { ...cache.initialize, protocolVersion: version },
+				id,
+				error: { code: -32601, message: `Method not found: ${method}` },
 			});
 			return true;
 		}
-		this.reply({
-			jsonrpc: "2.0",
-			id: message.id,
-			result: method === "tools/list" ? cache.tools : {},
-		});
-		return true;
+		return false;
 	}
 
-	/** Keeps what the app answered to the handshake, for the next chat. */
-	private remember(message: JsonRpcMessage, reply: JsonRpcMessage): void {
-		if (
-			this.options.cache === undefined ||
-			reply.id !== message.id ||
-			typeof reply.result !== "object" ||
-			reply.result === null
-		)
-			return;
-		const result = reply.result as Record<string, unknown>;
-		if (message.method === "initialize") this.fresh.initialize = result;
-		// Only the first page: the cache answers a plain `tools/list`.
-		else if (
-			message.method === "tools/list" &&
-			(message.params as { cursor?: unknown } | undefined)?.cursor === undefined
-		)
-			this.fresh.tools = result;
-		else return;
-		if (this.fresh.initialize !== undefined && this.fresh.tools !== undefined) {
-			this.options.cache.write({
-				initialize: this.fresh.initialize,
-				tools: this.fresh.tools,
-			});
+	/** A request for the app: opened if needed, and opened again once if it closed meanwhile. */
+	private async call(message: JsonRpcMessage): Promise<void> {
+		for (let attempt = 0; ; attempt++) {
+			await this.connect();
+			try {
+				await this.forward(message);
+				return;
+			} catch (error) {
+				if (!(error instanceof AppGone) || attempt > 0) throw error;
+				this.session = null;
+			}
 		}
+	}
+
+	/** A session with the app, opening the app first when nothing listens. */
+	private connect(): Promise<void> {
+		if (this.session !== null) return Promise.resolve();
+		this.connecting ??= (async () => {
+			if (!(await this.options.probe())) {
+				this.options.log("[syka-recorder-mcp] Opening Syka Recorder for a tool call…");
+				this.options.launch();
+				const deadline = Date.now() + (this.options.launchTimeoutMs ?? LAUNCH_TIMEOUT_MS);
+				let up = false;
+				while (!up && Date.now() < deadline) {
+					await this.sleep(500);
+					up = await this.options.probe();
+				}
+				if (!up)
+					throw new Error(
+						"Syka Recorder no respondió. Abrilo y fijate que «Agentes de IA» esté activado en Ajustes.",
+					);
+			}
+			await this.openSession();
+		})().finally(() => {
+			this.connecting = null;
+		});
+		return this.connecting;
+	}
+
+	/** The agent's initialize again, for the app, without echoing the reply. */
+	private async openSession(): Promise<void> {
+		const initialize = this.initialize ?? {
+			jsonrpc: "2.0" as const,
+			id: "syka-recorder-bridge",
+			method: "initialize",
+			params: {
+				protocolVersion: LATEST_PROTOCOL_VERSION,
+				capabilities: {},
+				clientInfo: { name: "syka-recorder-bridge", version: this.options.version },
+			},
+		};
+		const response = await this.post(initialize);
+		const body = await response.text();
+		const session = response.headers.get(SESSION_HEADER);
+		if (!response.ok || !session)
+			throw new Error(`Syka Recorder answered ${response.status}: ${body.slice(0, 200)}`);
+		this.session = session;
+		const ready = await this.post({ jsonrpc: "2.0", method: "notifications/initialized" });
+		await ready.text();
 	}
 
 	private reply(message: JsonRpcMessage): void {
 		this.options.write(`${JSON.stringify(message)}\n`);
-	}
-
-	/**
-	 * Whether the app is there. A slow answer still means it is open (busy recording or
-	 * exporting): only a refused connection means it is closed and has to be opened.
-	 */
-	private async answers(): Promise<boolean> {
-		try {
-			await this.fetch(this.options.url, {
-				method: "GET",
-				signal: AbortSignal.timeout(1_500),
-			});
-			return true;
-		} catch (error) {
-			const name = error instanceof Error ? error.name : "";
-			return name === "TimeoutError" || name === "AbortError";
-		}
-	}
-
-	/** Whether the app is listening, opening it once if it is not. */
-	private ensureApp(): Promise<boolean> {
-		this.ready ??= (async () => {
-			if (await this.answers()) return true;
-			this.options.log("[syka-recorder-mcp] Opening Syka Recorder…");
-			this.options.launch();
-			const deadline = Date.now() + (this.options.launchTimeoutMs ?? LAUNCH_TIMEOUT_MS);
-			while (Date.now() < deadline) {
-				await this.sleep(500);
-				if (await this.answers()) return true;
-			}
-			return false;
-		})().then((up) => {
-			// Try again next time instead of remembering a failure.
-			if (!up) this.ready = null;
-			return up;
-		});
-		return this.ready;
 	}
 
 	private async post(message: JsonRpcMessage): Promise<Response> {
@@ -241,26 +292,23 @@ export class McpStdioBridge {
 		};
 		if (this.session) headers[SESSION_HEADER] = this.session;
 		if (this.protocolVersion) headers[VERSION_HEADER] = this.protocolVersion;
-		return this.fetch(this.options.url, {
-			method: "POST",
-			headers,
-			body: JSON.stringify(message),
-		});
+		try {
+			return await this.fetch(this.options.url, {
+				method: "POST",
+				headers,
+				body: JSON.stringify(message),
+			});
+		} catch (error) {
+			throw new AppGone(String(error));
+		}
 	}
 
-	private async forward(message: JsonRpcMessage, retry: boolean): Promise<void> {
+	private async forward(message: JsonRpcMessage): Promise<void> {
 		const response = await this.post(message);
-		// The app restarted and no longer knows our session: start a new one, then resend.
-		if (response.status === 404 && this.session && retry && this.initialize) {
+		// The app restarted and no longer knows our session: open a new one and resend.
+		if (response.status === 404 && this.session) {
 			await response.body?.cancel();
-			this.session = null;
-			if (message.method !== "initialize") {
-				await this.reinitialize();
-				await this.forward(message, false);
-				return;
-			}
-			await this.forward(message, false);
-			return;
+			throw new AppGone("Session not found");
 		}
 		const session = response.headers.get(SESSION_HEADER);
 		if (session) this.session = session;
@@ -268,26 +316,8 @@ export class McpStdioBridge {
 		const body = await response.text();
 		if (!response.ok)
 			throw new Error(`Syka Recorder answered ${response.status}: ${body.slice(0, 200)}`);
-		for (const reply of parseReply(response.headers.get("content-type") ?? "", body)) {
-			if (message.method === "initialize" && reply.id === message.id) {
-				const version = (reply.result as { protocolVersion?: unknown } | undefined)
-					?.protocolVersion;
-				if (typeof version === "string") this.protocolVersion = version;
-			}
-			this.remember(message, reply);
+		for (const reply of parseReply(response.headers.get("content-type") ?? "", body))
 			this.reply(reply);
-		}
-	}
-
-	/** A fresh session behind the agent's back: its initialize again, without echoing the reply. */
-	private async reinitialize(): Promise<void> {
-		const initialize = this.initialize;
-		if (!initialize) return;
-		const response = await this.post(initialize);
-		const session = response.headers.get(SESSION_HEADER);
-		if (session) this.session = session;
-		await response.text();
-		await (await this.post({ jsonrpc: "2.0", method: "notifications/initialized" })).text();
 	}
 }
 
@@ -307,73 +337,59 @@ export function launchCommand(
 }
 
 /**
- * The handshake cache on disk, tied to this build of the bridge: after an update
- * the tool list may have changed, so the first chat asks the app again.
+ * The environment the app opens with. Agents start MCP servers with a trimmed one
+ * (Claude Code leaves out LOCALAPPDATA, TEMP…), and the app should not inherit
+ * that: what is missing comes back from the home folder.
  */
-export function fileCache(file: string, build: string): NonNullable<BridgeOptions["cache"]> {
-	return {
-		read: () => {
-			try {
-				const saved = JSON.parse(readFileSync(file, "utf8")) as {
-					build?: unknown;
-				} & Partial<BridgeCache>;
-				return saved.build === build && saved.initialize && saved.tools
-					? { initialize: saved.initialize, tools: saved.tools }
-					: null;
-			} catch {
-				return null;
-			}
-		},
-		write: (cache) => {
-			try {
-				mkdirSync(path.dirname(file), { recursive: true });
-				writeFileSync(file, JSON.stringify({ build, ...cache }));
-			} catch {
-				// Without a cache the next chat just opens the app, as before.
-			}
-		},
-	};
-}
-
-/**
- * Where the handshake cache lives. Agents start MCP servers with a trimmed environment
- * (Claude Code leaves LOCALAPPDATA out), so on Windows the folder also comes from the home
- * folder: otherwise each bridge looked elsewhere, found no cache and opened the app.
- */
-export function handshakeCacheDir(
+export function launchEnv(
 	env: NodeJS.ProcessEnv,
 	platform: NodeJS.Platform,
 	home: string,
-): string {
-	if (env.LOCALAPPDATA) return env.LOCALAPPDATA;
-	return platform === "win32" ? path.join(home, "AppData", "Local") : path.join(home, ".cache");
+): NodeJS.ProcessEnv {
+	const next: NodeJS.ProcessEnv = { ...env };
+	delete next.ELECTRON_RUN_AS_NODE;
+	if (platform !== "win32") return next;
+	const defaults: Record<string, string> = {
+		USERPROFILE: home,
+		APPDATA: path.join(home, "AppData", "Roaming"),
+		LOCALAPPDATA: path.join(home, "AppData", "Local"),
+		TEMP: path.join(home, "AppData", "Local", "Temp"),
+		TMP: path.join(home, "AppData", "Local", "Temp"),
+	};
+	for (const [key, value] of Object.entries(defaults)) next[key] ||= value;
+	return next;
 }
 
-/** This script's build, from its own file: an update replaces it. */
-function bridgeBuild(): string {
-	try {
-		const info = statSync(__filename);
-		return `${process.execPath}|${info.size}|${Math.round(info.mtimeMs)}`;
-	} catch {
-		return process.execPath;
-	}
+/** Something listens on the port: connected, or too slow to say no (busy, not closed). */
+export function probePort(host: string, port: number, timeoutMs = 1_500): Promise<boolean> {
+	return new Promise((resolve) => {
+		const socket = connect({ host, port });
+		const done = (open: boolean) => {
+			socket.destroy();
+			resolve(open);
+		};
+		socket.setTimeout(timeoutMs, () => done(true));
+		socket.once("connect", () => done(true));
+		socket.once("error", () => done(false));
+	});
 }
+
+declare const __SYKA_RECORDER_VERSION__: string | undefined;
 
 export function runMcpStdioBridge(): void {
 	const raw = Number(process.env[MCP_PORT_ENV]);
 	const port = Number.isInteger(raw) && raw >= 1024 && raw <= 65535 ? raw : DEFAULT_MCP_PORT;
-	const cacheDir = handshakeCacheDir(process.env, process.platform, os.homedir());
 	const bridge = new McpStdioBridge({
 		url: mcpEndpointUrl(port),
-		cache: fileCache(path.join(cacheDir, "SykaRecorder", "mcp-handshake.json"), bridgeBuild()),
+		manifest: manifest as BridgeManifest,
+		version: typeof __SYKA_RECORDER_VERSION__ === "string" ? __SYKA_RECORDER_VERSION__ : "dev",
+		probe: () => probePort(MCP_HOST, port),
 		launch: () => {
 			const { command, args } = launchCommand(process.execPath, __dirname);
-			const env = { ...process.env };
-			delete env.ELECTRON_RUN_AS_NODE;
 			spawn(command, args, {
 				detached: true,
 				stdio: "ignore",
-				env,
+				env: launchEnv(process.env, process.platform, os.homedir()),
 				windowsHide: false,
 			}).unref();
 		},
@@ -382,5 +398,6 @@ export function runMcpStdioBridge(): void {
 	});
 	const lines = createInterface({ input: process.stdin });
 	lines.on("line", (line) => void bridge.handleLine(line));
-	lines.on("close", () => process.exit(0));
+	// The chat ended: nobody is left to read a reply, so only say goodbye to the app.
+	lines.on("close", () => void bridge.close().finally(() => process.exit(0)));
 }

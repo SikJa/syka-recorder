@@ -34,6 +34,7 @@ import { registerMcpHandlers } from "./ipc/register/mcp";
 import { healMcpAgents } from "./mcp/agentInstall";
 import { McpController } from "./mcp/controller";
 import { MCP_LAUNCH_FLAG } from "./mcp/settings";
+import { AgentLifetime } from "./mcp/agentLifetime";
 import { ensureMediaServer } from "./mediaServer";
 import { hardenWebContentsNavigation, shouldHardenWebContentsType } from "./navigationPolicy";
 import { shouldGrantDisplayCapture, shouldGrantMediaPermission, shouldGrantEditorFullscreen } from "./permissionPolicy";
@@ -193,6 +194,12 @@ let isAppQuitting = false;
 let isCreatingMainWindow = false;
 let isCreatingEditorWindow = false;
 let mcpController: McpController | null = null;
+let agentLifetime: AgentLifetime | null = null;
+let recordingActive = false;
+/** Opened by an agent's tool call (the MCP bridge): it closes again when the agents are done. */
+const openedByAgent = process.argv.includes(MCP_LAUNCH_FLAG);
+/** Input that only the person produces: once they use the app, it is theirs and stays open. */
+const PERSON_INPUT = new Set(["mouseDown", "rawKeyDown", "keyDown"]);
 const shouldEnforceSingleInstanceLock = !IS_DEV;
 const hasSingleInstanceLock = shouldEnforceSingleInstanceLock
 	? app.requestSingleInstanceLock()
@@ -563,6 +570,7 @@ function createTray() {
 			return;
 		}
 
+		agentLifetime?.personTookOver();
 		focusOrCreateMainWindow();
 	});
 
@@ -577,7 +585,10 @@ function createTray() {
 		return;
 	}
 
-	tray.on("double-click", () => focusOrCreateMainWindow());
+	tray.on("double-click", () => {
+		agentLifetime?.personTookOver();
+		focusOrCreateMainWindow();
+	});
 }
 
 function shouldUseTray() {
@@ -914,6 +925,7 @@ app.on("second-instance", (_event, commandLine) => {
 	if (authCallback) authCallbacks.dispatch(authCallback);
 	// An agent's bridge probing an app that is already open: nothing to show.
 	if (commandLine.includes(MCP_LAUNCH_FLAG)) return;
+	agentLifetime?.personTookOver();
 	focusOrCreateMainWindow();
 });
 
@@ -1048,6 +1060,7 @@ app.whenReady().then(async () => {
 		() => sourceSelectorWindow,
 		(recording: boolean, sourceName: string) => {
 			selectedSourceName = sourceName;
+			recordingActive = recording;
 			setHudOverlayRecordingActive(recording);
 			if (shouldUseTray()) {
 				if (!tray) createTray();
@@ -1064,7 +1077,30 @@ app.whenReady().then(async () => {
 
 	// Agents drive the same windows the person sees; smoke exports run alone.
 	if (!IS_SMOKE_EXPORT) {
+		agentLifetime = new AgentLifetime({
+			openedByAgent,
+			busy: () =>
+				recordingActive ||
+				countdownInProgress ||
+				isCursorCaptureActive ||
+				nativeScreenRecordingActive ||
+				windowsNativeCaptureActive ||
+				ffmpegScreenRecordingActive ||
+				editorHasUnsavedChanges,
+			quit: () => {
+				console.log("[mcp] The agents are done with the app they opened: closing it.");
+				app.quit();
+			},
+		});
+		const lifetime = agentLifetime;
+		const watchPerson = (contents: Electron.WebContents) =>
+			contents.on("input-event", (_event, input) => {
+				if (PERSON_INPUT.has(input.type)) lifetime.personTookOver();
+			});
+		app.on("web-contents-created", (_event, contents) => watchPerson(contents));
+		for (const window of BrowserWindow.getAllWindows()) watchPerson(window.webContents);
 		mcpController = new McpController({
+			activity: agentLifetime,
 			version: app.getVersion(),
 			hudWindow: getHudOverlayWindow,
 			editorWindow: getExistingEditorWindow,
