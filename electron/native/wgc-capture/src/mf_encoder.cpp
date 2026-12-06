@@ -39,7 +39,8 @@ MFEncoder::~MFEncoder() {
 }
 
 bool MFEncoder::initialize(const std::wstring& outputPath, int width, int height, int fps,
-                           ID3D11Device* device, ID3D11DeviceContext* context) {
+                           ID3D11Device* device, ID3D11DeviceContext* context,
+                           bool fragmented) {
     std::lock_guard<std::mutex> lock(mutex_);
 
     if (initialized_) return false;
@@ -100,10 +101,13 @@ bool MFEncoder::initialize(const std::wstring& outputPath, int width, int height
 
     // Create SinkWriter with MPEG4 container
     ComPtr<IMFAttributes> writerAttrs;
-    hr = MFCreateAttributes(&writerAttrs, 1);
+    hr = MFCreateAttributes(&writerAttrs, 2);
     if (FAILED(hr)) return false;
 
     writerAttrs->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
+    if (fragmented) {
+        writerAttrs->SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_FMPEG4);
+    }
 
     hr = MFCreateSinkWriterFromURL(outputPath.c_str(), nullptr, writerAttrs.Get(), &sinkWriter_);
     if (FAILED(hr)) {

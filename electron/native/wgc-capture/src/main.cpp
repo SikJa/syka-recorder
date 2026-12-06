@@ -50,6 +50,7 @@ struct CaptureConfig {
     bool hasDisplayBounds = false;
     bool captureSystemAudio = false;
     bool captureMic = false;
+    bool fragmentedMp4 = false;
 };
 
 static bool parseSimpleJson(const std::string& json, CaptureConfig& config) {
@@ -142,6 +143,7 @@ static bool parseSimpleJson(const std::string& json, CaptureConfig& config) {
 
     config.captureSystemAudio = findBool("captureSystemAudio");
     config.captureMic = findBool("captureMic");
+    config.fragmentedMp4 = findBool("fragmentedMp4");
 
     int dx = findInt("displayX");
     int dy = findInt("displayY");
@@ -343,7 +345,7 @@ int main(int argc, char* argv[]) {
     MFEncoder encoder;
     std::wstring outputPathW = utf8ToWide(config.outputPath);
     if (!encoder.initialize(outputPathW, captureWidth, captureHeight, config.fps,
-                           session.device(), session.context())) {
+                           session.device(), session.context(), config.fragmentedMp4)) {
         std::cerr << "ERROR: Failed to initialize Media Foundation encoder" << std::endl;
         return 1;
     }

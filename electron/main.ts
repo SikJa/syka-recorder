@@ -30,7 +30,10 @@ import {
 	killWindowsCaptureProcess,
 	registerIpcHandlers,
 } from "./ipc/handlers";
+import { validateRecordedVideo } from "./ipc/recording/diagnostics";
+import { IN_PROGRESS_FOLDER, recoverWindowsRecordings } from "./ipc/recording/windowsRecovery";
 import { registerMcpHandlers } from "./ipc/register/mcp";
+import { getRecordingsDir, moveFileWithOverwrite } from "./ipc/utils";
 import { healMcpAgents } from "./mcp/agentInstall";
 import { McpController } from "./mcp/controller";
 import { MCP_LAUNCH_FLAG } from "./mcp/settings";
@@ -1052,6 +1055,26 @@ app.whenReady().then(async () => {
 			console.warn("[media-server] Failed to start media server:", error);
 		}),
 	]);
+
+	// Takes a crash or a forced close left in temp go back into the library.
+	if (process.platform === "win32" && !IS_SMOKE_EXPORT) {
+		void getRecordingsDir()
+			.then((recordingsDir) =>
+				recoverWindowsRecordings({
+					tempDirs: [path.join(recordingsDir, IN_PROGRESS_FOLDER), app.getPath("temp")],
+					recordingsDir,
+					validate: validateRecordedVideo,
+					move: moveFileWithOverwrite,
+				}),
+			)
+			.then((takes) => {
+				for (const take of takes)
+					console.log(
+						`[recovery] Recovered ${take.playable ? "" : "an unplayable "}recording into ${take.videoPath}`,
+					);
+			})
+			.catch((error) => console.warn("[recovery] Could not look for lost recordings:", error));
+	}
 
 	registerIpcHandlers(
 		createEditorWindowWrapper,

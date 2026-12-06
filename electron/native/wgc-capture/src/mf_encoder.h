@@ -17,8 +17,11 @@ public:
     MFEncoder();
     ~MFEncoder();
 
+    // fragmented: write the MP4 in fragments, so a file cut short (the process
+    // killed, the power gone) still plays up to its last fragment.
     bool initialize(const std::wstring& outputPath, int width, int height, int fps,
-                    ID3D11Device* device, ID3D11DeviceContext* context);
+                    ID3D11Device* device, ID3D11DeviceContext* context,
+                    bool fragmented = false);
     bool writeFrame(ID3D11Texture2D* texture, int64_t timestampHns);
     bool extendLastFrameTo(int64_t timestampHns);
     bool finalize();

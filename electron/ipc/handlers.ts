@@ -34,12 +34,23 @@ export function getSelectedSourceId(): string | null {
 	return (selectedSource?.id as string | null) ?? null;
 }
 
+/**
+ * Lets go of the capture helper when the app quits. It is asked to stop rather
+ * than killed: a killed helper never writes the MP4's index or the WAV sizes,
+ * and the take is lost. Stopped, it finishes the files in temp by itself, and
+ * the next launch moves them into the recordings folder (windowsRecovery.ts).
+ */
 export function killWindowsCaptureProcess() {
 	if (windowsCaptureProcess) {
 		try {
-			windowsCaptureProcess.kill();
+			windowsCaptureProcess.stdin.write("stop\n");
+			windowsCaptureProcess.stdin.end();
 		} catch {
-			/* ignore */
+			try {
+				windowsCaptureProcess.kill();
+			} catch {
+				/* ignore */
+			}
 		}
 		setWindowsCaptureProcess(null);
 		setWindowsCaptureTargetPath(null);

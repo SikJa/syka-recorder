@@ -77,6 +77,8 @@ import {
 	waitForNativeCaptureStop,
 } from "../recording/mac";
 import { resolveRecordedVideoStoragePath } from "../recording/storagePath";
+import { RECORDINGS_DIR } from "../../appPaths";
+import { getCaptureInProgressDir, isWritableDir } from "../recording/windowsRecovery";
 import {
 	attachWindowsCaptureLifecycle,
 	isNativeWindowsCaptureAvailable,
@@ -402,6 +404,21 @@ async function resolveExistingPath(...candidates: Array<string | null | undefine
 	return null;
 }
 
+/**
+ * The recordings folder, if the app can write there. A folder the person picked
+ * but cannot write to (one that only administrators may change) would leave
+ * every take behind in temp, so this take goes to the default folder instead.
+ */
+async function getWritableRecordingsDir(): Promise<string> {
+	const chosen = await getRecordingsDir();
+	if (chosen === RECORDINGS_DIR || (await isWritableDir(chosen))) return chosen;
+	console.warn(
+		`[recording] Cannot write to the recordings folder ${chosen}; recording into ${RECORDINGS_DIR} instead.`,
+	);
+	await fs.mkdir(RECORDINGS_DIR, { recursive: true });
+	return RECORDINGS_DIR;
+}
+
 export function registerRecordingHandlers(
 	onRecordingStateChange?: (recording: boolean, sourceName: string) => void,
 ) {
@@ -450,13 +467,14 @@ export function registerRecordingHandlers(
 				let tempMicPath: string | null = null;
 				try {
 					const exePath = getWindowsCaptureExePath();
-					const recordingsDir = await getRecordingsDir();
+					const recordingsDir = await getWritableRecordingsDir();
 					const timestamp = Date.now();
 					const outputPath = path.join(recordingsDir, `recording-${timestamp}.mp4`);
-					tempVideoPath = path.join(
+					const captureDir = await getCaptureInProgressDir(
+						recordingsDir,
 						app.getPath("temp"),
-						`recordly-native-${timestamp}.mp4`,
 					);
+					tempVideoPath = path.join(captureDir, `recordly-native-${timestamp}.mp4`);
 
 					let captureOutput = "";
 					let systemAudioPath: string | null = null;
@@ -484,6 +502,8 @@ export function registerRecordingHandlers(
 					const config: Record<string, unknown> = {
 						outputPath: tempVideoPath,
 						fps: 60,
+						// Fragments, so a take cut short (killed, power gone) still plays.
+						fragmentedMp4: true,
 					};
 
 					if (captureTarget.kind === "invalid-window") {
@@ -525,7 +545,7 @@ export function registerRecordingHandlers(
 							`recording-${timestamp}.system.wav`,
 						);
 						tempSystemAudioPath = path.join(
-							app.getPath("temp"),
+							captureDir,
 							`recordly-native-${timestamp}.system.wav`,
 						);
 						config.captureSystemAudio = true;
@@ -537,10 +557,7 @@ export function registerRecordingHandlers(
 
 					if (options?.capturesMicrophone && !browserMicFallbackRequested) {
 						microphonePath = path.join(recordingsDir, `recording-${timestamp}.mic.wav`);
-						tempMicPath = path.join(
-							app.getPath("temp"),
-							`recordly-native-${timestamp}.mic.wav`,
-						);
+						tempMicPath = path.join(captureDir, `recordly-native-${timestamp}.mic.wav`);
 						config.captureMic = true;
 						config.micOutputPath = tempMicPath;
 						if (options.microphoneDeviceId) {
@@ -990,6 +1007,16 @@ export function registerRecordingHandlers(
 					proc.stdin.write("stop\n");
 					const tempVideoPath = await waitForWindowsCaptureStop(proc);
 					stagedTempVideoPath = tempVideoPath;
+					// Known before any move, so a failed move still finds the audio next to the video.
+					if (tempVideoPath.endsWith(".mp4")) {
+						if (windowsSystemAudioPath)
+							stagedTempSystemAudioPath = tempVideoPath.replace(
+								/\.mp4$/,
+								".system.wav",
+							);
+						if (windowsMicAudioPath)
+							stagedTempMicAudioPath = tempVideoPath.replace(/\.mp4$/, ".mic.wav");
+					}
 					const finalVideoPath = preferredVideoPath ?? tempVideoPath;
 
 					// Native Windows capture results are initially written to a safe temporary path
