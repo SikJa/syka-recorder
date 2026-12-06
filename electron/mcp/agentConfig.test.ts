@@ -65,6 +65,7 @@ describe("agent configs", () => {
 		expect(readServer(write("opencode"), "mcp")).toEqual({
 			command: spec.command,
 			args: spec.args,
+			env: spec.env,
 		});
 	});
 
@@ -90,6 +91,27 @@ describe("agent configs", () => {
 		expect(removeServer(JSON.stringify({ mcpServers: {} }), "mcpServers")).toBeNull();
 		const toml = write("codex", 'model = "gpt-5"\n');
 		expect(removeServer(toml, "toml")).toBe('model = "gpt-5"\n');
+	});
+
+	it("sees an entry without ELECTRON_RUN_AS_NODE as outdated, in JSON and in TOML", () => {
+		const bare = JSON.stringify({
+			mcpServers: { "syka-recorder": { command: spec.command, args: spec.args } },
+		});
+		const registered = readServer(bare, "mcpServers");
+		expect(registered && runsOurBridge(registered)).toBe(true);
+		expect(registered && sameCommand(registered, spec)).toBe(false);
+		const table = [
+			"[mcp_servers.syka-recorder]",
+			`command = ${JSON.stringify(spec.command)}`,
+			`args = [${JSON.stringify(spec.args[0])}]`,
+			"",
+			"[mcp_servers.syka-recorder.env]",
+			'ELECTRON_RUN_AS_NODE = "1"',
+			"",
+		].join("\n");
+		const fromTable = readServer(table, "toml");
+		expect(fromTable?.env).toEqual({ ELECTRON_RUN_AS_NODE: "1" });
+		expect(fromTable && sameCommand(fromTable, spec)).toBe(true);
 	});
 
 	it("recognises our bridge from an older install, and an old URL entry as outdated", () => {

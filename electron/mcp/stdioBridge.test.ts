@@ -9,7 +9,9 @@ import {
 	McpStdioBridge,
 	parseReply,
 	probePort,
+	SUPPORTED_PROTOCOL_VERSIONS,
 } from "./stdioBridge";
+import { SUPPORTED_PROTOCOL_VERSIONS as SDK_VERSIONS } from "@modelcontextprotocol/sdk/types.js";
 
 const URL = "http://127.0.0.1:4171/mcp";
 const MANIFEST: BridgeManifest = {
@@ -26,9 +28,18 @@ function json(body: unknown, headers: Record<string, string> = {}, status = 200)
 }
 
 /** A fake app: closed until launched, numbering its sessions, answering every call with ok. */
-function setup(options: { open?: boolean; launches?: boolean; launchTimeoutMs?: number } = {}) {
+function setup(
+	options: {
+		open?: boolean;
+		launches?: boolean;
+		launchTimeoutMs?: number;
+		stream?: boolean;
+	} = {},
+) {
 	const lines: string[] = [];
 	const posted: Array<{ method: string | undefined; session: string | undefined }> = [];
+	const versions: Array<string | undefined> = [];
+	const calls: Array<Record<string, unknown>> = [];
 	const deleted: string[] = [];
 	const app = { open: options.open ?? false, sessions: 0, live: new Set<string>() };
 	const launch = vi.fn(() => {
@@ -45,6 +56,7 @@ function setup(options: { open?: boolean; launches?: boolean; launchTimeoutMs?: 
 		}
 		const body = JSON.parse(String(init?.body));
 		posted.push({ method: body.method, session });
+		versions.push(headers["mcp-protocol-version"]);
 		if (body.method === "initialize") {
 			const id = `s${++app.sessions}`;
 			app.live.add(id);
@@ -56,7 +68,38 @@ function setup(options: { open?: boolean; launches?: boolean; launchTimeoutMs?: 
 		if (session === undefined || !app.live.has(session))
 			return new Response("gone", { status: 404 });
 		if (body.method === "notifications/initialized") return new Response(null, { status: 202 });
-		return json({ jsonrpc: "2.0", id: body.id, result: { content: [], session } });
+		calls.push(body);
+		const result = { jsonrpc: "2.0", id: body.id, result: { content: [], session } };
+		if (!options.stream) return json(result);
+		// A tool reporting progress over an event stream, split mid-event as a socket would.
+		const token = body.params?._meta?.progressToken;
+		const events = [
+			{
+				jsonrpc: "2.0",
+				method: "notifications/progress",
+				params: { progressToken: token, progress: 50 },
+			},
+			result,
+		]
+			.map(
+				(event) => `event: message
+data: ${JSON.stringify(event)}
+
+`,
+			)
+			.join("");
+		const encoder = new TextEncoder();
+		const middle = Math.floor(events.length / 2);
+		return new Response(
+			new ReadableStream({
+				start(controller) {
+					controller.enqueue(encoder.encode(events.slice(0, middle)));
+					controller.enqueue(encoder.encode(events.slice(middle)));
+					controller.close();
+				},
+			}),
+			{ status: 200, headers: { "content-type": "text/event-stream" } },
+		);
 	});
 	const bridge = new McpStdioBridge({
 		url: URL,
@@ -73,7 +116,7 @@ function setup(options: { open?: boolean; launches?: boolean; launchTimeoutMs?: 
 	const replies = () => lines.map((line) => JSON.parse(line));
 	const send = (message: Record<string, unknown>) =>
 		bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", ...message }));
-	return { app, bridge, launch, probe, fetch, posted, deleted, replies, send };
+	return { app, bridge, launch, probe, fetch, posted, versions, calls, deleted, replies, send };
 }
 
 const initialize = {
@@ -212,6 +255,46 @@ describe("stdio bridge", () => {
 		await send(call(2));
 		await bridge.close();
 		expect(deleted).toEqual(["s1"]);
+	});
+
+	it("offers only a protocol version the app speaks, and tells the app the same one", async () => {
+		expect(SUPPORTED_PROTOCOL_VERSIONS).toEqual(SDK_VERSIONS);
+		const { versions, replies, send } = setup({ open: true });
+		await send({
+			...initialize,
+			params: { ...initialize.params, protocolVersion: "2099-01-01" },
+		});
+		expect(replies()[0].result.protocolVersion).toBe(SDK_VERSIONS[0]);
+		await send(call(2));
+		expect(replies().at(-1).result.session).toBe("s1");
+		expect(new Set(versions)).toEqual(new Set([SDK_VERSIONS[0]]));
+	});
+
+	it("asks for progress on a tool call so a long export keeps talking, and keeps it from the agent", async () => {
+		const { calls, replies, send } = setup({ open: true, stream: true });
+		await send(initialize);
+		await send(call(2));
+		expect(calls[0]).toMatchObject({
+			params: { _meta: { progressToken: "syka-recorder-bridge:2" } },
+		});
+		expect(replies().slice(1)).toEqual([
+			{ jsonrpc: "2.0", id: 2, result: { content: [], session: "s1" } },
+		]);
+	});
+
+	it("passes progress on when the agent asked for it", async () => {
+		const { calls, replies, send } = setup({ open: true, stream: true });
+		await send(initialize);
+		await send({
+			...call(2),
+			params: { name: "status", arguments: {}, _meta: { progressToken: 7 } },
+		});
+		expect(calls[0]).toMatchObject({ params: { _meta: { progressToken: 7 } } });
+		expect(
+			replies()
+				.slice(1)
+				.map((reply) => reply.method ?? reply.id),
+		).toEqual(["notifications/progress", 2]);
 	});
 
 	it("opens the packaged app by itself and the development one with its folder", () => {

@@ -92,6 +92,14 @@ describe("MCP settings patch", () => {
 		expect(read.scene).toHaveProperty("wallpaper", "#101014");
 	});
 
+	it("describes an uploaded background instead of returning its base64", () => {
+		const { values } = target();
+		values.wallpaper = `data:image/jpeg;base64,${"A".repeat(400_000)}`;
+		const read = readSettings(values as SettingsTarget["values"], "16:9");
+		expect(read.scene.wallpaper).toBe("custom image/jpeg uploaded by the person (293 KB)");
+		expect(JSON.stringify(read).length).toBeLessThan(10_000);
+	});
+
 	it("applies a motion preset's values", () => {
 		const { t, values } = target();
 		applySettingsPatch({ motionPreset: "focused" }, t);

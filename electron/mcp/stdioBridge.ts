@@ -43,7 +43,21 @@ export type BridgeManifest = {
 
 const SESSION_HEADER = "mcp-session-id";
 const VERSION_HEADER = "mcp-protocol-version";
-const LATEST_PROTOCOL_VERSION = "2025-06-18";
+/** The versions the app's MCP SDK speaks, newest first (a test keeps them in step with the SDK). */
+export const SUPPORTED_PROTOCOL_VERSIONS = [
+	"2025-11-25",
+	"2025-06-18",
+	"2025-03-26",
+	"2024-11-05",
+	"2024-10-07",
+];
+const LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0];
+/**
+ * Asked on tool calls the agent sent without one, so the app streams progress
+ * and a long export is not cut by fetch's 5-minute silence limit. Those
+ * notifications are not passed on: the agent did not ask for them.
+ */
+const BRIDGE_PROGRESS_PREFIX = "syka-recorder-bridge:";
 /** How long a closed app gets to open and start listening. */
 const LAUNCH_TIMEOUT_MS = 45_000;
 
@@ -175,7 +189,11 @@ export class McpStdioBridge {
 			this.initialize = message;
 			const requested = (message.params as { protocolVersion?: unknown } | undefined)
 				?.protocolVersion;
-			const version = typeof requested === "string" ? requested : LATEST_PROTOCOL_VERSION;
+			// The same choice the app's SDK makes: a version it does not speak gets the newest it does.
+			const version =
+				typeof requested === "string" && SUPPORTED_PROTOCOL_VERSIONS.includes(requested)
+					? requested
+					: LATEST_PROTOCOL_VERSION;
 			this.protocolVersion = version;
 			if (id !== undefined)
 				this.reply({
@@ -222,10 +240,11 @@ export class McpStdioBridge {
 
 	/** A request for the app: opened if needed, and opened again once if it closed meanwhile. */
 	private async call(message: JsonRpcMessage): Promise<void> {
+		const request = withProgressToken(message);
 		for (let attempt = 0; ; attempt++) {
 			await this.connect();
 			try {
-				await this.forward(message);
+				await this.forward(request);
 				return;
 			} catch (error) {
 				if (!(error instanceof AppGone) || attempt > 0) throw error;
@@ -313,12 +332,53 @@ export class McpStdioBridge {
 		const session = response.headers.get(SESSION_HEADER);
 		if (session) this.session = session;
 		if (response.status === 202) return;
-		const body = await response.text();
-		if (!response.ok)
+		if (!response.ok) {
+			const body = await response.text();
 			throw new Error(`Syka Recorder answered ${response.status}: ${body.slice(0, 200)}`);
-		for (const reply of parseReply(response.headers.get("content-type") ?? "", body))
-			this.reply(reply);
+		}
+		const type = response.headers.get("content-type") ?? "";
+		if (!type.includes("text/event-stream") || !response.body) {
+			for (const reply of parseReply(type, await response.text())) this.relay(reply);
+			return;
+		}
+		// Each event as it arrives, so progress reaches the agent while the tool runs.
+		const decoder = new TextDecoder();
+		let buffer = "";
+		for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+			buffer += decoder.decode(chunk, { stream: true });
+			const events = buffer.split(/\r?\n\r?\n/);
+			buffer = events.pop() ?? "";
+			for (const event of events)
+				for (const reply of parseReply(type, event)) this.relay(reply);
+		}
+		buffer += decoder.decode();
+		for (const reply of parseReply(type, buffer)) this.relay(reply);
 	}
+
+	private relay(message: JsonRpcMessage): void {
+		const token = (message.params as { progressToken?: unknown } | undefined)?.progressToken;
+		if (
+			message.method === "notifications/progress" &&
+			typeof token === "string" &&
+			token.startsWith(BRIDGE_PROGRESS_PREFIX)
+		)
+			return;
+		this.reply(message);
+	}
+}
+
+/** A tool call with a progress token of ours when the agent sent none. */
+function withProgressToken(message: JsonRpcMessage): JsonRpcMessage {
+	if (message.method !== "tools/call" || message.id === undefined) return message;
+	const params = (message.params ?? {}) as { _meta?: Record<string, unknown> };
+	if (params._meta?.progressToken !== undefined) return message;
+	return {
+		...message,
+		params: {
+			...params,
+			_meta: { ...params._meta, progressToken: `${BRIDGE_PROGRESS_PREFIX}${message.id}` },
+		},
+	};
 }
 
 /**

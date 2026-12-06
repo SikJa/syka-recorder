@@ -175,7 +175,7 @@ export function removeServer(text: string | null, format: ConfigFormat): string 
 }
 
 /** The command our entry runs, whichever way the agent spells it; null when there is no entry. */
-export type Registered = { command: string; args: string[] };
+export type Registered = { command: string; args: string[]; env: Record<string, string> };
 
 export function readServer(text: string | null, format: ConfigFormat): Registered | null {
 	if (text === null) return null;
@@ -185,23 +185,33 @@ export function readServer(text: string | null, format: ConfigFormat): Registere
 		Array.isArray(value)
 			? value.filter((item): item is string => typeof item === "string")
 			: [];
+	const variables = entry.env ?? entry.environment;
+	const env: Record<string, string> = {};
+	if (typeof variables === "object" && variables !== null && !Array.isArray(variables))
+		for (const [key, value] of Object.entries(variables))
+			if (typeof value === "string") env[key] = value;
 	if (Array.isArray(entry.command)) {
 		const [command, ...args] = strings(entry.command);
-		return command ? { command, args } : null;
+		return command ? { command, args, env } : null;
 	}
 	if (typeof entry.command === "string")
-		return { command: entry.command, args: strings(entry.args) };
+		return { command: entry.command, args: strings(entry.args), env };
 	// An older HTTP entry (a URL): ours, but it needs the app open.
 	const url = entry.url ?? entry.httpUrl ?? entry.serverUrl;
-	return typeof url === "string" ? { command: "", args: [url] } : null;
+	return typeof url === "string" ? { command: "", args: [url], env } : null;
 }
 
-/** Whether a registered entry runs exactly what `spec` would write. */
+/**
+ * Whether a registered entry runs exactly what `spec` would write, variables
+ * included: without ELECTRON_RUN_AS_NODE the executable opens the whole app
+ * with every new chat instead of running the bridge.
+ */
 export function sameCommand(registered: Registered, spec: McpServerSpec): boolean {
 	return (
 		registered.command === spec.command &&
 		registered.args.length === spec.args.length &&
-		registered.args.every((arg, index) => arg === spec.args[index])
+		registered.args.every((arg, index) => arg === spec.args[index]) &&
+		Object.entries(spec.env).every(([key, value]) => registered.env[key] === value)
 	);
 }
 
@@ -322,7 +332,27 @@ function readToml(text: string): Record<string, unknown> | null {
 			entry[list[1]] = [...list[2].matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((match) =>
 				untomlString(match[1]),
 			);
+			continue;
 		}
+		const inline = line.match(/^(\w+)\s*=\s*\{(.*)\}\s*$/);
+		if (inline) entry[inline[1]] = tomlPairs(inline[2]);
 	}
+	// Variables written by hand as their own table instead of an inline one.
+	const envTable = text.match(TOML_ENV_TABLE)?.[1];
+	if (envTable !== undefined && entry.env === undefined) entry.env = tomlPairs(envTable);
 	return entry;
+}
+
+const TOML_ENV_TABLE = new RegExp(
+	String.raw`^\[mcp_servers\."?${SERVER_NAME}"?\.env\][^\n]*\n((?:(?!\[)[^\n]*\n?)*)`,
+	"m",
+);
+
+function tomlPairs(text: string): Record<string, string> {
+	return Object.fromEntries(
+		[...text.matchAll(/(\w+)\s*=\s*"((?:[^"\\]|\\.)*)"/g)].map((match) => [
+			match[1],
+			untomlString(match[2]),
+		]),
+	);
 }

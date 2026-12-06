@@ -180,7 +180,9 @@ export function applySettingsPatch(patch: SettingsPatch, target: SettingsTarget)
 		if (typeof patch.wallpaper !== "string" || !patch.wallpaper.trim())
 			throw new Error("wallpaper must be a color, gradient or file path.");
 		const wallpaper = patch.wallpaper.trim();
-		write("wallpaper", () => target.set("wallpaper", wallpaper));
+		// The description readSettings gives for an uploaded image means "keep it".
+		if (wallpaper !== describeWallpaper(target.values.wallpaper))
+			write("wallpaper", () => target.set("wallpaper", wallpaper));
 	}
 	if (patch.cursorClickEffectColor !== undefined) {
 		if (!HEX.test(patch.cursorClickEffectColor))
@@ -287,6 +289,17 @@ export function applySettingsPatch(patch: SettingsPatch, target: SettingsTarget)
 	return changed;
 }
 
+/**
+ * A background the person uploaded is kept inline as a data URL, a megabyte
+ * or more of base64 that tells an agent nothing: it is described instead.
+ */
+export function describeWallpaper(wallpaper: unknown): unknown {
+	if (typeof wallpaper !== "string" || !wallpaper.startsWith("data:")) return wallpaper;
+	const type = wallpaper.slice(5, wallpaper.indexOf(";") > 0 ? wallpaper.indexOf(";") : 30);
+	const kb = Math.round(((wallpaper.length - wallpaper.indexOf(",") - 1) * 0.75) / 1024);
+	return `custom ${type || "image"} uploaded by the person (${kb} KB)`;
+}
+
 /** Every setting an agent can change, with its current value. */
 export function readSettings(values: SettingsTarget["values"], aspectRatio: string) {
 	const pick = (keys: readonly string[]) =>
@@ -294,13 +307,8 @@ export function readSettings(values: SettingsTarget["values"], aspectRatio: stri
 	const webcam = values.webcam;
 	return {
 		scene: {
-			...pick([
-				"wallpaper",
-				"backgroundBlur",
-				"shadowIntensity",
-				"borderRadius",
-				"verticalFraming",
-			]),
+			wallpaper: describeWallpaper(values.wallpaper),
+			...pick(["backgroundBlur", "shadowIntensity", "borderRadius", "verticalFraming"]),
 			padding: values.padding,
 			removeBackground:
 				aspectRatio === "native" &&
